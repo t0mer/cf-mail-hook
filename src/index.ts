@@ -1,12 +1,15 @@
 import PostalMime from "postal-mime";
 import { convert } from "html-to-text";
 
+// Upper bound on HTML converted to text, so hostile markup cannot burn CPU.
+const MAX_HTML_CHARS = 1_000_000;
+
 const parseContent = (text?: string, html?: string): string => {
   // Extract body (prefer plain text, fallback to HTML conversion).
   // Always returns a string so the API gets "" rather than null.
   let body = text;
   if (!body && html) {
-    body = convert(html);
+    body = convert(html.slice(0, MAX_HTML_CHARS));
   }
 
   return (body ?? "").trim();

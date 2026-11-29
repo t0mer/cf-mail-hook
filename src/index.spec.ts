@@ -275,6 +275,27 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
     expect(message.setReject).not.toHaveBeenCalled();
   });
 
+  it('should convert at most the first 1,000,000 characters of HTML', async () => {
+    const emailContent = [
+      'From: John Doe <john@example.com>',
+      'To: support@example.com',
+      'Subject: Big HTML',
+      'MIME-Version: 1.0',
+      'Content-Type: text/html; charset=utf-8',
+      '',
+      '<p>start</p>' + 'x '.repeat(600_000) + '<p>ENDMARKER</p>',
+      '',
+    ].join('\r\n');
+    const message = messageMock(emailContent);
+
+    await worker.email(message, env, ctx);
+
+    const payload = JSON.parse(fetchMock.mock.lastCall![1]!.body as string);
+    expect(payload.message).toContain('start');
+    expect(payload.message).not.toContain('ENDMARKER');
+    expect(message.setReject).not.toHaveBeenCalled();
+  });
+
   it('should handle invalid email content', async () => {
     const emailContent = 'Invalid email content';
     const message = messageMock(emailContent);
