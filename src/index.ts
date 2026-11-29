@@ -15,6 +15,34 @@ const parseContent = (text?: string, html?: string): string | null => {
   return body.trim();
 };
 
+// Parse optional extra request headers from TICKET_API_HEADERS (a JSON object
+// with string values). The error message never echoes the raw value, since
+// the value may contain secrets.
+const parseExtraHeaders = (raw?: string): Record<string, string> => {
+  if (!raw) {
+    return {};
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("TICKET_API_HEADERS is not valid JSON");
+  }
+
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error("TICKET_API_HEADERS must be a JSON object");
+  }
+
+  for (const [name, value] of Object.entries(parsed)) {
+    if (typeof value !== "string") {
+      throw new Error(`TICKET_API_HEADERS value for "${name}" must be a string`);
+    }
+  }
+
+  return parsed as Record<string, string>;
+};
+
 export default {
   async email(message, env, ctx) {
     if (!env.API_KEY || !env.TICKET_API_URL) {
@@ -47,10 +75,14 @@ export default {
         })),
       });
 
+      // Custom headers first, so the fixed headers below cannot be overridden.
+      const extraHeaders = parseExtraHeaders(env.TICKET_API_HEADERS);
+
       // API Call with Basic Authentication
       const apiResponse = await fetch(env.TICKET_API_URL, {
         method: "POST",
         headers: {
+          ...extraHeaders,
           Accept: "application/json",
           "Content-Type": "application/json",
           Authorization: `Basic ${env.API_KEY}`,

@@ -199,6 +199,47 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
     consoleSpy.mockRestore();
   });
 
+  it('should send TICKET_API_HEADERS and keep the fixed headers', async () => {
+    const emailContent = 'From: John Doe <john@example.com>\r\nTo: support@example.com\r\nSubject: Test Email\r\n\r\nThis is a test email message.\r\n';
+    const message = messageMock(emailContent);
+    const extra = JSON.stringify({ 'X-Api-Key': 'abc123', Authorization: 'Bearer should-not-win' });
+
+    await worker.email(message, { ...env, TICKET_API_HEADERS: extra }, ctx);
+
+    expect(fetchMock).toHaveBeenCalledWith(env.TICKET_API_URL, expect.objectContaining({
+      headers: {
+        'X-Api-Key': 'abc123',
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+        'Authorization': `Basic ${env.API_KEY}`
+      }
+    }));
+    expect(message.setReject).not.toHaveBeenCalled();
+  });
+
+  it('should reject without calling the API when TICKET_API_HEADERS is invalid JSON', async () => {
+    const emailContent = 'From: John Doe <john@example.com>\r\nTo: support@example.com\r\nSubject: Test Email\r\n\r\nThis is a test email message.\r\n';
+    const message = messageMock(emailContent);
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await worker.email(message, { ...env, TICKET_API_HEADERS: '{"X-Api-Key": "supersecret"' }, ctx);
+
+    expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(consoleSpy.mock.calls.flat().map(String).join(' ')).not.toContain('supersecret');
+    consoleSpy.mockRestore();
+  });
+
+  it('should reject when a TICKET_API_HEADERS value is not a string', async () => {
+    const emailContent = 'From: John Doe <john@example.com>\r\nTo: support@example.com\r\nSubject: Test Email\r\n\r\nThis is a test email message.\r\n';
+    const message = messageMock(emailContent);
+
+    await worker.email(message, { ...env, TICKET_API_HEADERS: '{"X-Count": 3}' }, ctx);
+
+    expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('should handle invalid email content', async () => {
     const emailContent = 'Invalid email content';
     const message = messageMock(emailContent);
