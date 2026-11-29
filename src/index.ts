@@ -1,6 +1,10 @@
 import PostalMime from "postal-mime";
 import { convert } from "html-to-text";
 
+// Largest raw message accepted. Attachments are base64-encoded into one JSON
+// body, so this bounds worker memory and the size of the API request.
+const MAX_MESSAGE_BYTES = 10 * 1024 * 1024;
+
 // Attachment metadata comes from the sender, so it is treated as untrusted.
 const MIME_TYPE_PATTERN = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i;
 
@@ -61,6 +65,12 @@ export default {
     if (!env.API_KEY || !env.TICKET_API_URL) {
       console.error("API_KEY or TICKET_API_URL is not configured; rejecting email.");
       message.setReject("Failed to process email.");
+      return;
+    }
+
+    if (message.rawSize > MAX_MESSAGE_BYTES) {
+      console.error(`Rejecting email of ${message.rawSize} bytes; limit is ${MAX_MESSAGE_BYTES}.`);
+      message.setReject("Message is too large.");
       return;
     }
 

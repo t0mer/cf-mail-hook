@@ -327,6 +327,17 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
     expect(message.setReject).not.toHaveBeenCalled();
   });
 
+  it('should reject messages over the size limit without calling the API', async () => {
+    const emailContent = 'From: John Doe <john@example.com>\r\nTo: support@example.com\r\nSubject: Big\r\n\r\nHello.\r\n';
+    const message = messageMock(emailContent);
+    message.rawSize = 10 * 1024 * 1024 + 1;
+
+    await worker.email(message, env, ctx);
+
+    expect(message.setReject).toHaveBeenCalledWith('Message is too large.');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('should handle invalid email content', async () => {
     const emailContent = 'Invalid email content';
     const message = messageMock(emailContent);
