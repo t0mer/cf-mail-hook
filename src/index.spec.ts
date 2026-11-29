@@ -359,24 +359,66 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
     expect(payload.message_id).toBe('<abc123@example.com>');
   });
 
-  it('should reject mail that failed DMARC without calling the API', async () => {
-    const emailContent = 'From: Ceo <ceo@example.com>\r\nAuthentication-Results: mx.example.net; dmarc=fail header.from=example.com\r\nTo: support@example.com\r\nSubject: Spoof\r\n\r\nWire the money.\r\n';
-    const message = messageMock(emailContent);
+  describe('sender DMARC verification', () => {
+    const gated = { ...env, TRUSTED_AUTHSERV_ID: 'mx.example.net' };
+    const mail = (from: string, authResults?: string) =>
+      `From: ${from}\r\n${authResults ? `Authentication-Results: ${authResults}\r\n` : ''}To: support@example.com\r\nSubject: Check\r\n\r\nHello.\r\n`;
 
-    await worker.email(message, env, ctx);
+    it('should forward mail with a DMARC pass from the trusted MTA', async () => {
+      const message = messageMock(mail('John Doe <john@example.com>', 'mx.example.net; dmarc=pass header.from=example.com'));
 
-    expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
+      await worker.email(message, gated, ctx);
 
-  it('should forward mail that passed DMARC', async () => {
-    const emailContent = 'From: John Doe <john@example.com>\r\nAuthentication-Results: mx.example.net; dmarc=pass header.from=example.com\r\nTo: support@example.com\r\nSubject: Ok\r\n\r\nHello.\r\n';
-    const message = messageMock(emailContent);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(message.setReject).not.toHaveBeenCalled();
+    });
 
-    await worker.email(message, env, ctx);
+    it('should reject a DMARC fail from the trusted MTA without calling the API', async () => {
+      const message = messageMock(mail('Ceo <ceo@example.com>', 'mx.example.net; dmarc=fail header.from=example.com'));
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(message.setReject).not.toHaveBeenCalled();
+      await worker.email(message, gated, ctx);
+
+      expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('should ignore a forged pass header added by the sender', async () => {
+      const message = messageMock(mail('Ceo <ceo@example.com>', 'evil.example; dmarc=pass header.from=example.com'));
+
+      await worker.email(message, gated, ctx);
+
+      expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('should reject when the verified domain does not match the sender', async () => {
+      const message = messageMock(mail('Ceo <ceo@example.com>', 'mx.example.net; dmarc=pass header.from=other.org'));
+
+      await worker.email(message, gated, ctx);
+
+      expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('should reject when the trusted MTA added no result', async () => {
+      const message = messageMock(mail('John Doe <john@example.com>'));
+
+      await worker.email(message, gated, ctx);
+
+      expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('should not check DMARC when TRUSTED_AUTHSERV_ID is unset', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const message = messageMock(mail('John Doe <john@example.com>'));
+
+      await worker.email(message, env, ctx);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalled();
+      warnSpy.mockRestore();
+    });
   });
 
   it('should retry 503 responses and forward when a retry succeeds', async () => {

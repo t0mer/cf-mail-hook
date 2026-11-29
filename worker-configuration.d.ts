@@ -5,4 +5,5 @@ interface Env {
   API_KEY: string;
   TICKET_API_URL: string;
   TICKET_API_HEADERS?: string;
+  TRUSTED_AUTHSERV_ID?: string;
 }

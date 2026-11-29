@@ -55,6 +55,26 @@ const postTicket = async (url: string, headers: Record<string, string>, body: st
   }
 };
 
+// Only an Authentication-Results header added by the trusted MTA counts: the
+// sender controls every other header. It must report dmarc=pass for the
+// sender's own domain.
+const isSenderVerified = (
+  headers: { key: string; value: string }[],
+  trustedAuthservId: string,
+  senderDomain: string,
+): boolean =>
+  headers.some(({ key, value }) => {
+    if (key.toLowerCase() !== "authentication-results") {
+      return false;
+    }
+    const result = value.trim().toLowerCase();
+    if (!result.startsWith(`${trustedAuthservId.toLowerCase()};`)) {
+      return false;
+    }
+    const fromDomain = result.match(/header\.from=([^\s;]+)/)?.[1];
+    return /\bdmarc=pass\b/.test(result) && fromDomain === senderDomain && senderDomain !== "";
+  });
+
 // Upper bound on HTML converted to text, so hostile markup cannot burn CPU.
 const MAX_HTML_CHARS = 1_000_000;
 
@@ -120,20 +140,18 @@ export default {
         attachmentEncoding: "base64",
       });
 
-      // Reject mail the receiving MTA marked as failing DMARC, so spoofed
-      // senders cannot open tickets. If no Authentication-Results header is
-      // present, the check cannot run; that is logged, not rejected.
-      const authResults = email.headers
-        .filter((header) => header.key === "authentication-results")
-        .map((header) => header.value)
-        .join(" ");
-      if (/\bdmarc=fail\b/i.test(authResults)) {
-        console.error("Rejecting email that failed DMARC.");
-        message.setReject("Failed to process email.");
-        return;
-      }
-      if (!authResults) {
-        console.warn("No Authentication-Results header; sender was not verified.");
+      // Sender verification. Only when TRUSTED_AUTHSERV_ID is set: the mail must
+      // carry a DMARC pass from that MTA for the sender's own domain. Without
+      // it, the check is off and that is logged.
+      if (env.TRUSTED_AUTHSERV_ID) {
+        const senderDomain = email.from?.address?.split("@").pop()?.toLowerCase() ?? "";
+        if (!isSenderVerified(email.headers, env.TRUSTED_AUTHSERV_ID, senderDomain)) {
+          console.error("Rejecting email without a verified DMARC pass from the trusted MTA.");
+          message.setReject("Failed to process email.");
+          return;
+        }
+      } else {
+        console.warn("TRUSTED_AUTHSERV_ID is not set; sender DMARC is not verified.");
       }
 
       // A ticket needs a sender; reject mail that has no usable From address.
