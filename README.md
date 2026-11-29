@@ -9,8 +9,8 @@ Medium post: [here](https://medium.com/@agungdarmanto/how-to-set-up-cloudflare-e
 1. Clone the repository:
 
    ```sh
-   git clone https://github.com/adarmanto/cloudflare-email-worker-example.git
-   cd cloudflare-email-worker-example
+   git clone https://github.com/t0mer/cf-mail-hook.git
+   cd cf-mail-hook
    ```
 
 2. Install dependencies:
@@ -27,8 +27,19 @@ The worker reads its configuration from its environment. Set these in the Cloudf
 | `TICKET_API_URL` | Yes | URL that receives each email as a `POST` JSON request. |
 | `API_KEY` | Yes | Sent as `Authorization: Basic <API_KEY>`. Use the base64 value of `user:password`. |
 | `TICKET_API_HEADERS` | No | JSON object of extra request headers, for example `{"X-Api-Key": "value"}`. The `Authorization`, `Accept` and `Content-Type` headers are always set by the worker and cannot be overridden. Store it as a secret, since it may contain credentials. |
+| `TRUSTED_AUTHSERV_ID` | Recommended | The authserv-id of the receiving mail server, as it appears at the start of its `Authentication-Results` header. When set, mail is forwarded only if that server reports a DMARC pass for the sender's domain; otherwise it is rejected. When unset, sender DMARC is not checked and a warning is logged. The worker does not know Cloudflare's authserv-id, so confirm it on a test message before relying on this check. |
 
 If `TICKET_API_URL` or `API_KEY` is missing, the worker rejects every email instead of sending a request. If `TICKET_API_HEADERS` is not a valid JSON object of strings, the worker rejects the email and logs a message that does not include the value.
+
+## Behaviour
+
+- Messages larger than 10 MiB are rejected before parsing.
+- Mail without a usable `From` address is rejected.
+- The body is the plain-text part, or the HTML part converted to text. Only the first 1,000,000 characters of HTML are converted. A message with no body is sent with `"message": ""`.
+- Attachment names keep only the last path segment, with control characters removed. Attachment MIME types that are not valid tokens become `application/octet-stream`.
+- `message_id` is the `Message-ID` header. If that header is missing, it is `sha256:` followed by a hash of the raw message, so retries of the same mail produce the same ID.
+- Requests to the ticket API time out after 10 seconds. Network errors, `429` and `5xx` responses are retried twice, after 500 ms and 1.5 s. Other `4xx` responses are not retried. If the API still fails, the mail is rejected.
+- When the ticket API returns an error, the log records the HTTP status only, never the response body.
 
 ## Testing
 
