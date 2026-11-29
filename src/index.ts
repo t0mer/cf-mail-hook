@@ -89,6 +89,22 @@ export default {
         attachmentEncoding: "base64",
       });
 
+      // Reject mail the receiving MTA marked as failing DMARC, so spoofed
+      // senders cannot open tickets. If no Authentication-Results header is
+      // present, the check cannot run; that is logged, not rejected.
+      const authResults = email.headers
+        .filter((header) => header.key === "authentication-results")
+        .map((header) => header.value)
+        .join(" ");
+      if (/\bdmarc=fail\b/i.test(authResults)) {
+        console.error("Rejecting email that failed DMARC.");
+        message.setReject("Failed to process email.");
+        return;
+      }
+      if (!authResults) {
+        console.warn("No Authentication-Results header; sender was not verified.");
+      }
+
       // A ticket needs a sender; reject mail that has no usable From address.
       if (!email.from?.address) {
         console.error("Rejecting email without a From address.");

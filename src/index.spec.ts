@@ -359,6 +359,26 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
     expect(payload.message_id).toBe('<abc123@example.com>');
   });
 
+  it('should reject mail that failed DMARC without calling the API', async () => {
+    const emailContent = 'From: Ceo <ceo@example.com>\r\nAuthentication-Results: mx.example.net; dmarc=fail header.from=example.com\r\nTo: support@example.com\r\nSubject: Spoof\r\n\r\nWire the money.\r\n';
+    const message = messageMock(emailContent);
+
+    await worker.email(message, env, ctx);
+
+    expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('should forward mail that passed DMARC', async () => {
+    const emailContent = 'From: John Doe <john@example.com>\r\nAuthentication-Results: mx.example.net; dmarc=pass header.from=example.com\r\nTo: support@example.com\r\nSubject: Ok\r\n\r\nHello.\r\n';
+    const message = messageMock(emailContent);
+
+    await worker.email(message, env, ctx);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(message.setReject).not.toHaveBeenCalled();
+  });
+
   it('should handle invalid email content', async () => {
     const emailContent = 'Invalid email content';
     const message = messageMock(emailContent);
