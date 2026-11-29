@@ -8,9 +8,9 @@ const ctx = {
   props: {},
   exports: {},
   abort: vi.fn()
-};
+} as unknown as ExecutionContext;
 
-function messageMock(content: string): ForwardableEmailMessage {
+function messageMock(content: string, rawSize = content.length): ForwardableEmailMessage {
   const message: ForwardableEmailMessage = {
     from: 'john@example.com',
     to: 'support@example.com',
@@ -21,7 +21,7 @@ function messageMock(content: string): ForwardableEmailMessage {
       }
     }),
     headers: new Headers(),
-    rawSize: content.length,
+    rawSize,
     setReject: vi.fn(),
     forward: vi.fn(),
     reply: vi.fn(),
@@ -30,7 +30,7 @@ function messageMock(content: string): ForwardableEmailMessage {
   return message;
 }
 
-const fetchMock = vi.spyOn(global, 'fetch').mockResolvedValue({
+const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
   ok: true,
   status: 200,
   statusText: 'OK',
@@ -329,8 +329,7 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
 
   it('should reject messages over the size limit without calling the API', async () => {
     const emailContent = 'From: John Doe <john@example.com>\r\nTo: support@example.com\r\nSubject: Big\r\n\r\nHello.\r\n';
-    const message = messageMock(emailContent);
-    message.rawSize = 10 * 1024 * 1024 + 1;
+    const message = messageMock(emailContent, 10 * 1024 * 1024 + 1);
 
     await worker.email(message, env, ctx);
 

@@ -8,7 +8,7 @@ const MAX_MESSAGE_BYTES = 10 * 1024 * 1024;
 // Attachment metadata comes from the sender, so it is treated as untrusted.
 const MIME_TYPE_PATTERN = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i;
 
-const sanitizeFilename = (name?: string): string => {
+const sanitizeFilename = (name?: string | null): string => {
   // Keep only the last path segment, drop control characters, cap the length.
   const base = (name ?? "").split(/[\\/]/).pop() ?? "";
   const cleaned = base.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 255);
