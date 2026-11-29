@@ -391,6 +391,26 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
+    it('should ignore a forged pass header placed below a genuine fail', async () => {
+      const content = 'From: Ceo <ceo@example.com>\r\nAuthentication-Results: mx.example.net; dmarc=fail header.from=example.com\r\nAuthentication-Results: mx.example.net; dmarc=pass header.from=example.com\r\nTo: support@example.com\r\nSubject: Check\r\n\r\nHello.\r\n';
+      const message = messageMock(content);
+
+      await worker.email(message, gated, ctx);
+
+      expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('should use the trusted MTA header on top even if the sender added a fail below', async () => {
+      const content = 'From: John Doe <john@example.com>\r\nAuthentication-Results: mx.example.net; dmarc=pass header.from=example.com\r\nAuthentication-Results: evil.example; dmarc=fail header.from=example.com\r\nTo: support@example.com\r\nSubject: Check\r\n\r\nHello.\r\n';
+      const message = messageMock(content);
+
+      await worker.email(message, gated, ctx);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(message.setReject).not.toHaveBeenCalled();
+    });
+
     it('should reject when the verified domain does not match the sender', async () => {
       const message = messageMock(mail('Ceo <ceo@example.com>', 'mx.example.net; dmarc=pass header.from=other.org'));
 

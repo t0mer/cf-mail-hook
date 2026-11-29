@@ -55,25 +55,26 @@ const postTicket = async (url: string, headers: Record<string, string>, body: st
   }
 };
 
-// Only an Authentication-Results header added by the trusted MTA counts: the
-// sender controls every other header. It must report dmarc=pass for the
-// sender's own domain.
+// The receiving MTA prepends its Authentication-Results header (RFC 8601), so
+// only the first one is its own; any header below it came from the sender.
+// That first header must come from the trusted MTA, report dmarc=pass, and
+// name the sender's own domain.
 const isSenderVerified = (
   headers: { key: string; value: string }[],
   trustedAuthservId: string,
   senderDomain: string,
-): boolean =>
-  headers.some(({ key, value }) => {
-    if (key.toLowerCase() !== "authentication-results") {
-      return false;
-    }
-    const result = value.trim().toLowerCase();
-    if (!result.startsWith(`${trustedAuthservId.toLowerCase()};`)) {
-      return false;
-    }
-    const fromDomain = result.match(/header\.from=([^\s;]+)/)?.[1];
-    return /\bdmarc=pass\b/.test(result) && fromDomain === senderDomain && senderDomain !== "";
-  });
+): boolean => {
+  const first = headers.find(({ key }) => key.toLowerCase() === "authentication-results");
+  if (!first) {
+    return false;
+  }
+  const result = first.value.trim().toLowerCase();
+  if (!result.startsWith(`${trustedAuthservId.toLowerCase()};`)) {
+    return false;
+  }
+  const fromDomain = result.match(/header\.from=([^\s;]+)/)?.[1];
+  return /\bdmarc=pass\b/.test(result) && fromDomain === senderDomain && senderDomain !== "";
+};
 
 // Upper bound on HTML converted to text, so hostile markup cannot burn CPU.
 const MAX_HTML_CHARS = 1_000_000;
