@@ -32,25 +32,37 @@ const toBytes = (content: ArrayBuffer | Uint8Array | string): Uint8Array =>
     ? Uint8Array.from(atob(content), (char) => char.charCodeAt(0))
     : new Uint8Array(content);
 
-// Save each attachment to R2 under <hash of raw message>/<index>-<filename>.
+// R2 key for each attachment: <hash of raw message>/<index>-<filename>.
 // The key comes from the message bytes, not from the sender-chosen Message-ID,
 // so a sender cannot overwrite another message's attachments. A retry of the
 // same mail has identical bytes and overwrites its own copies.
+const attachmentKeys = (rawHash: string, attachments: Attachment[]): string[] =>
+  attachments.map((attachment, index) => `${rawHash}/${index}-${sanitizeFilename(attachment.filename)}`);
+
 const storeAttachments = async (
   bucket: R2Bucket,
-  rawHash: string,
+  keys: string[],
   attachments: Attachment[],
   bytes: Uint8Array[],
-): Promise<string[]> =>
-  Promise.all(
-    attachments.map(async (attachment, index) => {
-      const key = `${rawHash}/${index}-${sanitizeFilename(attachment.filename)}`;
-      await bucket.put(key, bytes[index]!, {
+): Promise<void> => {
+  await Promise.all(
+    attachments.map((attachment, index) =>
+      bucket.put(keys[index]!, bytes[index]!, {
         httpMetadata: { contentType: sanitizeMimeType(attachment.mimeType) },
-      });
-      return key;
-    }),
+      }),
+    ),
   );
+};
+
+// Remove attachments of mail that was not forwarded. Best-effort: a failed
+// delete is logged, and the sender's outcome is unchanged.
+const deleteAttachments = async (bucket: R2Bucket, keys: string[]): Promise<void> => {
+  await Promise.all(
+    keys.map((key) =>
+      bucket.delete(key).catch((error) => console.error(`Failed to delete attachment ${key}:`, error)),
+    ),
+  );
+};
 
 type EmailLogEntry = {
   id: string;
@@ -212,6 +224,9 @@ export default {
       return;
     }
 
+    // Attachments written to R2 for this message; removed if it is not forwarded.
+    let saved: { bucket: R2Bucket; keys: string[] } | undefined;
+
     try {
       // Read the message once so it can be parsed and, if needed, hashed.
       const receivedAt = new Date();
@@ -259,7 +274,11 @@ export default {
           message.setReject("Failed to process email.");
           return;
         }
-        storedKeys = await storeAttachments(env.ATTACHMENTS_BUCKET, await sha256Hex(raw), email.attachments, attachmentBytes);
+        const keys = attachmentKeys(await sha256Hex(raw), email.attachments);
+        // Recorded before the writes so a partial failure is also cleaned up.
+        saved = { bucket: env.ATTACHMENTS_BUCKET, keys };
+        await storeAttachments(env.ATTACHMENTS_BUCKET, keys, email.attachments, attachmentBytes);
+        storedKeys = keys;
       }
 
       // Prepare payload for the API
@@ -298,6 +317,9 @@ export default {
       if (!apiResponse.ok) {
         // Log only the status: the response body can echo customer data.
         console.error("API Call Failed. Status:", apiResponse.status);
+        if (saved) {
+          await deleteAttachments(saved.bucket, saved.keys);
+        }
         message.setReject("Failed to process email.");
       } else {
         console.log("Email processed and forwarded to API.");
@@ -321,6 +343,9 @@ export default {
       }
     } catch (error) {
       console.error("Failed to process email:", error);
+      if (saved) {
+        await deleteAttachments(saved.bucket, saved.keys);
+      }
       message.setReject("Failed to process email.");
     }
   },

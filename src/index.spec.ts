@@ -581,6 +581,44 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
       expect(bucket.put).not.toHaveBeenCalled();
     });
 
+    it('should delete stored attachments when the API rejects the mail', async () => {
+      const bucket = { put: vi.fn().mockResolvedValue(undefined), delete: vi.fn().mockResolvedValue(undefined) };
+      const message = messageMock(attachmentEmail);
+      fetchMock.mockResolvedValueOnce({ ok: false, status: 400, statusText: 'Bad Request', headers: new Headers(), clone: () => ({} as Response), text: () => Promise.resolve('') } as Response);
+
+      await worker.email(message, { ...env, SAVE_ATTACHMENTS: 'true', ATTACHMENTS_BUCKET: bucket as unknown as R2Bucket }, ctx);
+
+      const [storedKey] = bucket.put.mock.calls[0]!;
+      expect(bucket.delete).toHaveBeenCalledWith(storedKey);
+      expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
+    });
+
+    it('should delete stored attachments when the API cannot be reached', async () => {
+      const bucket = { put: vi.fn().mockResolvedValue(undefined), delete: vi.fn().mockResolvedValue(undefined) };
+      const message = messageMock(attachmentEmail);
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      fetchMock
+        .mockRejectedValueOnce(new TypeError('network down'))
+        .mockRejectedValueOnce(new TypeError('network down'))
+        .mockRejectedValueOnce(new TypeError('network down'));
+
+      await worker.email(message, { ...env, SAVE_ATTACHMENTS: 'true', ATTACHMENTS_BUCKET: bucket as unknown as R2Bucket }, ctx);
+
+      const [storedKey] = bucket.put.mock.calls[0]!;
+      expect(bucket.delete).toHaveBeenCalledWith(storedKey);
+      expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
+      warnSpy.mockRestore();
+    });
+
+    it('should keep stored attachments when the mail is forwarded', async () => {
+      const bucket = { put: vi.fn().mockResolvedValue(undefined), delete: vi.fn().mockResolvedValue(undefined) };
+
+      await worker.email(messageMock(attachmentEmail), { ...env, SAVE_ATTACHMENTS: 'true', ATTACHMENTS_BUCKET: bucket as unknown as R2Bucket }, ctx);
+
+      expect(bucket.put).toHaveBeenCalledTimes(1);
+      expect(bucket.delete).not.toHaveBeenCalled();
+    });
+
     it('should reject without calling the API when the R2 binding is missing', async () => {
       const message = messageMock(attachmentEmail);
 
