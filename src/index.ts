@@ -61,9 +61,8 @@ export default {
 
       // Check API response
       if (!apiResponse.ok) {
+        // Log only the status: the response body can echo customer data.
         console.error("API Call Failed. Status:", apiResponse.status);
-        const errorText = await apiResponse.text();
-        console.error("Error Response Body:", errorText);
         message.setReject("Failed to process email.");
       } else {
         console.log("Email processed and forwarded to API.");

@@ -180,6 +180,27 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('should not log the API error response body', async () => {
+    const emailContent = 'From: John Doe <john@example.com>\r\nTo: support@example.com\r\nSubject: Test Email\r\n\r\nThis is a test email message.\r\n';
+    const message = messageMock(emailContent);
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 500,
+      statusText: 'Internal Server Error',
+      headers: new Headers(),
+      clone: () => ({} as Response),
+      text: () => Promise.resolve('echoed-customer-data'),
+    } as Response);
+
+    await worker.email(message, env, ctx);
+
+    const logged = consoleSpy.mock.calls.flat().map(String).join(' ');
+    expect(logged).toContain('500');
+    expect(logged).not.toContain('echoed-customer-data');
+    consoleSpy.mockRestore();
+  });
+
   it('should handle invalid email content', async () => {
     const emailContent = 'Invalid email content';
     const message = messageMock(emailContent);
