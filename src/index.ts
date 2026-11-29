@@ -1,6 +1,19 @@
 import PostalMime from "postal-mime";
 import { convert } from "html-to-text";
 
+// Attachment metadata comes from the sender, so it is treated as untrusted.
+const MIME_TYPE_PATTERN = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i;
+
+const sanitizeFilename = (name?: string): string => {
+  // Keep only the last path segment, drop control characters, cap the length.
+  const base = (name ?? "").split(/[\\/]/).pop() ?? "";
+  const cleaned = base.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 255);
+  return cleaned || "unnamed_attachment";
+};
+
+const sanitizeMimeType = (mimeType?: string): string =>
+  mimeType && MIME_TYPE_PATTERN.test(mimeType) ? mimeType.toLowerCase() : "application/octet-stream";
+
 // Upper bound on HTML converted to text, so hostile markup cannot burn CPU.
 const MAX_HTML_CHARS = 1_000_000;
 
@@ -76,8 +89,8 @@ export default {
         reply_to: email.replyTo?.[0]?.address ?? email.from?.address ?? message.from,
         message_id: email.messageId,
         attachments: email.attachments.map((attachment) => ({
-          filename: attachment.filename || "unnamed_attachment",
-          mimeType: attachment.mimeType || "application/octet-stream",
+          filename: sanitizeFilename(attachment.filename),
+          mimeType: sanitizeMimeType(attachment.mimeType),
           content: attachment.content, // Already a base64 string due to attachmentEncoding
         })),
       });

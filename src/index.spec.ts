@@ -296,6 +296,37 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
     expect(message.setReject).not.toHaveBeenCalled();
   });
 
+  it('should strip path components and control characters from attachment names', async () => {
+    const emailContent = `From: John Doe <john@example.com>
+To: support@example.com
+Subject: Evil name
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="b2"
+
+--b2
+Content-Type: text/plain
+
+Body.
+
+--b2
+Content-Type: application/octet-stream; name="x"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="..\\\\..\\\\evil.exe"
+
+VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
+
+--b2--
+`;
+    const message = messageMock(emailContent);
+
+    await worker.email(message, env, ctx);
+
+    const payload = JSON.parse(fetchMock.mock.lastCall![1]!.body as string);
+    expect(payload.attachments).toHaveLength(1);
+    expect(payload.attachments[0].filename).toBe('evil.exe');
+    expect(message.setReject).not.toHaveBeenCalled();
+  });
+
   it('should handle invalid email content', async () => {
     const emailContent = 'Invalid email content';
     const message = messageMock(emailContent);
