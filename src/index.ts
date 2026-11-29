@@ -159,8 +159,11 @@ const isSenderVerified = (
   if (!first) {
     return false;
   }
-  const result = first.value.trim().toLowerCase();
-  if (!result.startsWith(`${trustedAuthservId.toLowerCase()};`)) {
+  // RFC 8601: authserv-id [CFWS version] *(";" resinfo). Comments are removed,
+  // then the authserv-id is the first token before the first ";".
+  const result = first.value.toLowerCase().replace(/\([^)]*\)/g, " ").trim();
+  const authservId = result.split(";")[0]!.trim().split(/\s+/)[0];
+  if (authservId !== trustedAuthservId.toLowerCase()) {
     return false;
   }
   const fromDomain = result.match(/header\.from=([^\s;]+)/)?.[1];

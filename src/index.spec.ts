@@ -470,6 +470,33 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
+    it('should accept an Authentication-Results header with a version token', async () => {
+      const message = messageMock(mail('John Doe <john@example.com>', 'mx.example.net 1; dmarc=pass header.from=example.com'));
+
+      await worker.email(message, gated, ctx);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(message.setReject).not.toHaveBeenCalled();
+    });
+
+    it('should accept an Authentication-Results header with a comment after the authserv-id', async () => {
+      const message = messageMock(mail('John Doe <john@example.com>', 'mx.example.net (edge) ; dmarc=pass header.from=example.com'));
+
+      await worker.email(message, gated, ctx);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(message.setReject).not.toHaveBeenCalled();
+    });
+
+    it('should reject an authserv-id that only starts with the trusted one', async () => {
+      const message = messageMock(mail('John Doe <john@example.com>', 'mx.example.net.evil; dmarc=pass header.from=example.com'));
+
+      await worker.email(message, gated, ctx);
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
+    });
+
     it('should not check DMARC when TRUSTED_AUTHSERV_ID is unset', async () => {
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const message = messageMock(mail('John Doe <john@example.com>'));
