@@ -36,6 +36,7 @@ The worker reads its configuration from its environment. Set these in the Cloudf
 
 | `SAVE_ATTACHMENTS` | No | Set to `true` to save each attachment to an R2 bucket before forwarding the mail. Any other value, or no value, turns this off. Attachments are still included in the API request. |
 | `ATTACHMENTS_BUCKET` | If `SAVE_ATTACHMENTS` is `true` | R2 binding to the bucket. It is set per deployment, not in `wrangler.jsonc`, because the bucket name differs for each account. |
+| `LOG_DB` | No | D1 binding for the email log. When it is set, each forwarded email is recorded with its date, time, sender, subject, message ID and attachments. Rejected mail is not logged. It is set per deployment, not in `wrangler.jsonc`, because the database ID differs for each account. See [Logging to D1](#logging-to-d1). |
 
 If `TICKET_API_URL` is missing, the worker rejects every email instead of sending a request. If `TICKET_API_HEADERS` is not a valid JSON object of strings, the worker rejects the email and logs a message that does not include the value.
 
