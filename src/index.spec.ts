@@ -159,6 +159,16 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
     expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
   });
 
+  it('should reject without calling the API when API_KEY is missing', async () => {
+    const emailContent = 'From: John Doe <john@example.com>\r\nTo: support@example.com\r\nSubject: Test Email\r\n\r\nThis is a test email message.\r\n';
+    const message = messageMock(emailContent);
+
+    await worker.email(message, { API_KEY: '' }, ctx);
+
+    expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('should handle invalid email content', async () => {
     const emailContent = 'Invalid email content';
     const message = messageMock(emailContent);

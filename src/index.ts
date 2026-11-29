@@ -17,6 +17,12 @@ const parseContent = (text?: string, html?: string): string | null => {
 
 export default {
   async email(message, env, ctx) {
+    if (!env.API_KEY) {
+      console.error("API_KEY secret is not configured; rejecting email.");
+      message.setReject("Failed to process email.");
+      return;
+    }
+
     try {
       // Parse email with base64 encoding for attachments
       const email = await PostalMime.parse(message.raw, {
