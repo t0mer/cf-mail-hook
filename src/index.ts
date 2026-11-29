@@ -120,8 +120,8 @@ const parseExtraHeaders = (raw?: string): Record<string, string> => {
 
 export default {
   async email(message, env, ctx) {
-    if (!env.API_KEY || !env.TICKET_API_URL) {
-      console.error("API_KEY or TICKET_API_URL is not configured; rejecting email.");
+    if (!env.TICKET_API_URL) {
+      console.error("TICKET_API_URL is not configured; rejecting email.");
       message.setReject("Failed to process email.");
       return;
     }
@@ -184,12 +184,17 @@ export default {
       // Custom headers first, so the fixed headers below cannot be overridden.
       const extraHeaders = parseExtraHeaders(env.TICKET_API_HEADERS);
 
-      // API Call with Basic Authentication
+      // Basic auth is added only when API_KEY is set. Otherwise the API can be
+      // authenticated through TICKET_API_HEADERS (e.g. Cloudflare Access tokens).
+      const authHeaders: Record<string, string> = env.API_KEY
+        ? { Authorization: `Basic ${env.API_KEY}` }
+        : {};
+
       const apiResponse = await postTicket(env.TICKET_API_URL, {
         ...extraHeaders,
         Accept: "application/json",
         "Content-Type": "application/json",
-        Authorization: `Basic ${env.API_KEY}`,
+        ...authHeaders,
       }, payload);
 
       // Check API response

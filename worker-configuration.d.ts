@@ -2,7 +2,7 @@
 
 // eslint-disable-next-line @typescript-eslint/no-empty-interface,@typescript-eslint/no-empty-object-type
 interface Env {
-  API_KEY: string;
+  API_KEY?: string;
   TICKET_API_URL: string;
   TICKET_API_HEADERS?: string;
   TRUSTED_AUTHSERV_ID?: string;

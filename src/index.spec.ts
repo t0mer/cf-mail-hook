@@ -158,14 +158,29 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
     expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
   });
 
-  it('should reject without calling the API when API_KEY is missing', async () => {
+  it('should send no Authorization header when API_KEY is unset', async () => {
     const emailContent = 'From: John Doe <john@example.com>\r\nTo: support@example.com\r\nSubject: Test Email\r\n\r\nThis is a test email message.\r\n';
     const message = messageMock(emailContent);
 
-    await worker.email(message, { ...env, API_KEY: '' }, ctx);
+    await worker.email(message, { TICKET_API_URL: env.TICKET_API_URL }, ctx);
 
-    expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
-    expect(fetchMock).not.toHaveBeenCalled();
+    const headers = fetchMock.mock.lastCall![1]!.headers as Record<string, string>;
+    expect(headers).not.toHaveProperty('Authorization');
+    expect(headers['Content-Type']).toBe('application/json');
+    expect(message.setReject).not.toHaveBeenCalled();
+  });
+
+  it('should allow Authorization from TICKET_API_HEADERS when API_KEY is unset', async () => {
+    const emailContent = 'From: John Doe <john@example.com>\r\nTo: support@example.com\r\nSubject: Test Email\r\n\r\nThis is a test email message.\r\n';
+    const message = messageMock(emailContent);
+    const extra = JSON.stringify({ Authorization: 'Bearer token123', 'CF-Access-Client-Id': 'id.access' });
+
+    await worker.email(message, { TICKET_API_URL: env.TICKET_API_URL, TICKET_API_HEADERS: extra }, ctx);
+
+    const headers = fetchMock.mock.lastCall![1]!.headers as Record<string, string>;
+    expect(headers.Authorization).toBe('Bearer token123');
+    expect(headers['CF-Access-Client-Id']).toBe('id.access');
+    expect(message.setReject).not.toHaveBeenCalled();
   });
 
   it('should reject without calling the API when TICKET_API_URL is missing', async () => {
