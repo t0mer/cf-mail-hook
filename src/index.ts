@@ -1,4 +1,4 @@
-import PostalMime from "postal-mime";
+import PostalMime, { type Attachment } from "postal-mime";
 import { convert } from "html-to-text";
 
 // Largest raw message accepted. Attachments are base64-encoded into one JSON
@@ -18,10 +18,32 @@ const sanitizeFilename = (name?: string | null): string => {
 const sanitizeMimeType = (mimeType?: string): string =>
   mimeType && MIME_TYPE_PATTERN.test(mimeType) ? mimeType.toLowerCase() : "application/octet-stream";
 
-const sha256Prefixed = async (data: ArrayBuffer): Promise<string> => {
+const sha256Hex = async (data: BufferSource): Promise<string> => {
   const digest = await crypto.subtle.digest("SHA-256", data);
-  const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-  return `sha256:${hex}`;
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+};
+
+const sha256Prefixed = async (data: ArrayBuffer): Promise<string> => `sha256:${await sha256Hex(data)}`;
+
+// Attachment content is base64 text when parsed with attachmentEncoding; the
+// other forms are raw bytes.
+const toBytes = (content: ArrayBuffer | Uint8Array | string): Uint8Array =>
+  typeof content === "string"
+    ? Uint8Array.from(atob(content), (char) => char.charCodeAt(0))
+    : new Uint8Array(content);
+
+// Save each attachment to R2 under <hash of message id>/<index>-<filename>.
+// The key depends only on the message, so a retried message overwrites its
+// earlier copies instead of duplicating them.
+const storeAttachments = async (bucket: R2Bucket, messageId: string, attachments: Attachment[]): Promise<void> => {
+  const prefix = await sha256Hex(new TextEncoder().encode(messageId));
+  await Promise.all(
+    attachments.map((attachment, index) =>
+      bucket.put(`${prefix}/${index}-${sanitizeFilename(attachment.filename)}`, toBytes(attachment.content), {
+        httpMetadata: { contentType: sanitizeMimeType(attachment.mimeType) },
+      }),
+    ),
+  );
 };
 
 // Waits before each retry of a transient failure; total attempts = length + 1.
@@ -164,6 +186,19 @@ export default {
 
       let body = parseContent(email.text, email.html);
 
+      // Without a Message-ID, a content hash lets the API deduplicate retries.
+      const messageId = email.messageId ?? (await sha256Prefixed(raw));
+
+      // Save attachments to R2 before forwarding, when SAVE_ATTACHMENTS is "true".
+      if ((env.SAVE_ATTACHMENTS ?? "").trim().toLowerCase() === "true") {
+        if (!env.ATTACHMENTS_BUCKET) {
+          console.error("SAVE_ATTACHMENTS is true but no ATTACHMENTS_BUCKET R2 binding exists; rejecting email.");
+          message.setReject("Failed to process email.");
+          return;
+        }
+        await storeAttachments(env.ATTACHMENTS_BUCKET, messageId, email.attachments);
+      }
+
       // Prepare payload for the API
       const payload = JSON.stringify({
         subject: email.subject,
@@ -172,8 +207,7 @@ export default {
         message: body,
         source: "email",
         reply_to: email.replyTo?.[0]?.address ?? email.from?.address ?? message.from,
-        // Without a Message-ID, a content hash lets the API deduplicate retries.
-        message_id: email.messageId ?? (await sha256Prefixed(raw)),
+        message_id: messageId,
         attachments: email.attachments.map((attachment) => ({
           filename: sanitizeFilename(attachment.filename),
           mimeType: sanitizeMimeType(attachment.mimeType),

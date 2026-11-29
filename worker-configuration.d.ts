@@ -6,4 +6,6 @@ interface Env {
   TICKET_API_URL: string;
   TICKET_API_HEADERS?: string;
   TRUSTED_AUTHSERV_ID?: string;
+  SAVE_ATTACHMENTS?: string;
+  ATTACHMENTS_BUCKET?: R2Bucket;
 }

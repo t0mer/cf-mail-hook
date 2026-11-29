@@ -494,6 +494,63 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
     expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
   });
 
+  describe('SAVE_ATTACHMENTS', () => {
+    const attachmentEmail = `From: John Doe <john@example.com>
+Message-ID: <att1@example.com>
+To: support@example.com
+Subject: With attachment
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="ba"
+
+--ba
+Content-Type: text/plain
+
+Body.
+
+--ba
+Content-Type: text/plain; name="attachment.txt"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="attachment.txt"
+
+VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
+
+--ba--
+`;
+
+    it('should store attachments in R2 when SAVE_ATTACHMENTS is "true"', async () => {
+      const bucket = { put: vi.fn().mockResolvedValue(undefined) };
+      const message = messageMock(attachmentEmail);
+
+      await worker.email(message, { ...env, SAVE_ATTACHMENTS: 'true', ATTACHMENTS_BUCKET: bucket as unknown as R2Bucket }, ctx);
+
+      expect(bucket.put).toHaveBeenCalledTimes(1);
+      const [key, data, options] = bucket.put.mock.calls[0]!;
+      expect(key).toMatch(/^[0-9a-f]{64}\/0-attachment\.txt$/);
+      expect(new TextDecoder().decode(data as Uint8Array)).toBe('This is an attachment.');
+      expect(options).toEqual({ httpMetadata: { contentType: 'text/plain' } });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(message.setReject).not.toHaveBeenCalled();
+    });
+
+    it('should not store attachments when SAVE_ATTACHMENTS is unset or not "true"', async () => {
+      const bucket = { put: vi.fn().mockResolvedValue(undefined) };
+
+      await worker.email(messageMock(attachmentEmail), { ...env, ATTACHMENTS_BUCKET: bucket as unknown as R2Bucket }, ctx);
+      await worker.email(messageMock(attachmentEmail), { ...env, SAVE_ATTACHMENTS: 'false', ATTACHMENTS_BUCKET: bucket as unknown as R2Bucket }, ctx);
+
+      expect(bucket.put).not.toHaveBeenCalled();
+    });
+
+    it('should reject without calling the API when the R2 binding is missing', async () => {
+      const message = messageMock(attachmentEmail);
+
+      await worker.email(message, { ...env, SAVE_ATTACHMENTS: 'true' }, ctx);
+
+      expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
   it('should handle invalid email content', async () => {
     const emailContent = 'Invalid email content';
     const message = messageMock(emailContent);
