@@ -564,6 +564,113 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
     });
   });
 
+  describe('D1 email log', () => {
+    const logEmailContent = `From: John Doe <john@example.com>
+Message-ID: <log1@example.com>
+To: support@example.com
+Subject: Logged mail
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="bl"
+
+--bl
+Content-Type: text/plain
+
+Body.
+
+--bl
+Content-Type: text/plain; name="attachment.txt"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="attachment.txt"
+
+VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
+
+--bl--
+`;
+
+    // Records each prepared statement and its bound values, so tests can
+    // check exactly what would be written.
+    const mockDb = () => {
+      const db = {
+        prepare: vi.fn((sql: string) => ({
+          bind: (...args: unknown[]) => ({ sql, args }),
+        })),
+        batch: vi.fn().mockResolvedValue([]),
+      };
+      return db;
+    };
+
+    it('should log date, time, sender, subject and attachments of a forwarded email', async () => {
+      const db = mockDb();
+      const message = messageMock(logEmailContent);
+
+      await worker.email(message, { ...env, LOG_DB: db as unknown as D1Database }, ctx);
+
+      expect(db.batch).toHaveBeenCalledTimes(1);
+      const [emailStmt, attachmentStmt] = db.batch.mock.calls[0]![0] as { sql: string; args: unknown[] }[];
+      expect(emailStmt!.sql).toContain('INSERT INTO emails');
+      const [id, date, time, senderName, senderEmail, subject, messageId] = emailStmt!.args;
+      expect(id).toMatch(/^[0-9a-f-]{36}$/);
+      expect(date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(time).toMatch(/^\d{2}:\d{2}:\d{2}$/);
+      expect([senderName, senderEmail, subject, messageId]).toEqual([
+        'John Doe', 'john@example.com', 'Logged mail', '<log1@example.com>',
+      ]);
+      expect(attachmentStmt!.sql).toContain('INSERT INTO email_attachments');
+      expect(attachmentStmt!.args).toEqual([id, 0, 'attachment.txt', 'text/plain', 22, null]);
+      expect(message.setReject).not.toHaveBeenCalled();
+    });
+
+    it('should record the R2 key of attachments when SAVE_ATTACHMENTS is true', async () => {
+      const db = mockDb();
+      const bucket = { put: vi.fn().mockResolvedValue(undefined) };
+
+      await worker.email(messageMock(logEmailContent), {
+        ...env,
+        SAVE_ATTACHMENTS: 'true',
+        ATTACHMENTS_BUCKET: bucket as unknown as R2Bucket,
+        LOG_DB: db as unknown as D1Database,
+      }, ctx);
+
+      const [, attachmentStmt] = db.batch.mock.calls[0]![0] as { args: unknown[] }[];
+      const storedKey = bucket.put.mock.calls[0]![0] as string;
+      expect(attachmentStmt!.args[5]).toBe(storedKey);
+    });
+
+    it('should not log an email that was not forwarded', async () => {
+      const db = mockDb();
+      const message = messageMock(logEmailContent);
+      fetchMock.mockResolvedValueOnce({ ok: false, status: 400, statusText: 'Bad Request', headers: new Headers(), clone: () => ({} as Response), text: () => Promise.resolve('') } as Response);
+
+      await worker.email(message, { ...env, LOG_DB: db as unknown as D1Database }, ctx);
+
+      expect(db.batch).not.toHaveBeenCalled();
+      expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
+    });
+
+    it('should not reject mail when the D1 write fails', async () => {
+      const db = mockDb();
+      db.batch.mockRejectedValueOnce(new Error('D1 unavailable'));
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const message = messageMock(logEmailContent);
+
+      await worker.email(message, { ...env, LOG_DB: db as unknown as D1Database }, ctx);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(message.setReject).not.toHaveBeenCalled();
+      expect(errorSpy).toHaveBeenCalledWith('Failed to log email to D1:', expect.any(Error));
+      errorSpy.mockRestore();
+    });
+
+    it('should do nothing when LOG_DB is unset', async () => {
+      const message = messageMock(logEmailContent);
+
+      await worker.email(message, env, ctx);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(message.setReject).not.toHaveBeenCalled();
+    });
+  });
+
   it('should handle invalid email content', async () => {
     const emailContent = 'Invalid email content';
     const message = messageMock(emailContent);

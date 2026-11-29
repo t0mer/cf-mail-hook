@@ -36,14 +36,71 @@ const toBytes = (content: ArrayBuffer | Uint8Array | string): Uint8Array =>
 // The key comes from the message bytes, not from the sender-chosen Message-ID,
 // so a sender cannot overwrite another message's attachments. A retry of the
 // same mail has identical bytes and overwrites its own copies.
-const storeAttachments = async (bucket: R2Bucket, rawHash: string, attachments: Attachment[]): Promise<void> => {
-  await Promise.all(
-    attachments.map((attachment, index) =>
-      bucket.put(`${rawHash}/${index}-${sanitizeFilename(attachment.filename)}`, toBytes(attachment.content), {
+const storeAttachments = async (
+  bucket: R2Bucket,
+  rawHash: string,
+  attachments: Attachment[],
+  bytes: Uint8Array[],
+): Promise<string[]> =>
+  Promise.all(
+    attachments.map(async (attachment, index) => {
+      const key = `${rawHash}/${index}-${sanitizeFilename(attachment.filename)}`;
+      await bucket.put(key, bytes[index]!, {
         httpMetadata: { contentType: sanitizeMimeType(attachment.mimeType) },
-      }),
-    ),
+      });
+      return key;
+    }),
   );
+
+type EmailLogEntry = {
+  id: string;
+  receivedAt: Date;
+  senderName: string;
+  senderEmail: string;
+  subject: string | null;
+  messageId: string;
+  attachments: { filename: string; mimeType: string; sizeBytes: number; storedKey: string | null }[];
+};
+
+// Record a forwarded email and its attachments in D1. Best-effort: a failure
+// is logged but never changes the outcome for the sender. Times are UTC.
+const logEmail = async (db: D1Database, entry: EmailLogEntry): Promise<void> => {
+  const iso = entry.receivedAt.toISOString();
+  const statements = [
+    db
+      .prepare(
+        "INSERT INTO emails (id, received_date, received_time, sender_name, sender_email, subject, message_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      )
+      .bind(
+        entry.id,
+        iso.slice(0, 10),
+        iso.slice(11, 19),
+        entry.senderName,
+        entry.senderEmail,
+        entry.subject,
+        entry.messageId,
+      ),
+    ...entry.attachments.map((attachment, position) =>
+      db
+        .prepare(
+          "INSERT INTO email_attachments (email_id, position, filename, mime_type, size_bytes, stored_key) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(
+          entry.id,
+          position,
+          attachment.filename,
+          attachment.mimeType,
+          attachment.sizeBytes,
+          attachment.storedKey,
+        ),
+    ),
+  ];
+
+  try {
+    await db.batch(statements);
+  } catch (error) {
+    console.error("Failed to log email to D1:", error);
+  }
 };
 
 // Waits before each retry of a transient failure; total attempts = length + 1.
@@ -156,6 +213,7 @@ export default {
 
     try {
       // Read the message once so it can be parsed and, if needed, hashed.
+      const receivedAt = new Date();
       const raw = await new Response(message.raw).arrayBuffer();
 
       // Parse email with base64 encoding for attachments
@@ -189,6 +247,10 @@ export default {
       // Without a Message-ID, a content hash lets the API deduplicate retries.
       const messageId = email.messageId ?? (await sha256Prefixed(raw));
 
+      // Decode each attachment once; used for the R2 write and the size log.
+      const attachmentBytes = email.attachments.map((attachment) => toBytes(attachment.content));
+      let storedKeys: (string | null)[] = email.attachments.map(() => null);
+
       // Save attachments to R2 before forwarding, when SAVE_ATTACHMENTS is "true".
       if ((env.SAVE_ATTACHMENTS ?? "").trim().toLowerCase() === "true") {
         if (!env.ATTACHMENTS_BUCKET) {
@@ -196,7 +258,7 @@ export default {
           message.setReject("Failed to process email.");
           return;
         }
-        await storeAttachments(env.ATTACHMENTS_BUCKET, await sha256Hex(raw), email.attachments);
+        storedKeys = await storeAttachments(env.ATTACHMENTS_BUCKET, await sha256Hex(raw), email.attachments, attachmentBytes);
       }
 
       // Prepare payload for the API
@@ -238,6 +300,23 @@ export default {
         message.setReject("Failed to process email.");
       } else {
         console.log("Email processed and forwarded to API.");
+
+        if (env.LOG_DB) {
+          await logEmail(env.LOG_DB, {
+            id: crypto.randomUUID(),
+            receivedAt,
+            senderName: email.from.name,
+            senderEmail: email.from.address,
+            subject: email.subject ?? null,
+            messageId,
+            attachments: email.attachments.map((attachment, index) => ({
+              filename: sanitizeFilename(attachment.filename),
+              mimeType: sanitizeMimeType(attachment.mimeType),
+              sizeBytes: attachmentBytes[index]!.byteLength,
+              storedKey: storedKeys[index] ?? null,
+            })),
+          });
+        }
       }
     } catch (error) {
       console.error("Failed to process email:", error);

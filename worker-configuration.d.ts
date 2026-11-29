@@ -8,4 +8,5 @@ interface Env {
   TRUSTED_AUTHSERV_ID?: string;
   SAVE_ATTACHMENTS?: string;
   ATTACHMENTS_BUCKET?: R2Bucket;
+  LOG_DB?: D1Database;
 }
