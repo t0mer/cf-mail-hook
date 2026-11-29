@@ -1,18 +1,15 @@
 import PostalMime from "postal-mime";
 import { convert } from "html-to-text";
 
-const parseContent = (text?: string, html?: string): string | null => {
-  // Extract body (prefer plain text, fallback to HTML conversion)
+const parseContent = (text?: string, html?: string): string => {
+  // Extract body (prefer plain text, fallback to HTML conversion).
+  // Always returns a string so the API gets "" rather than null.
   let body = text;
   if (!body && html) {
     body = convert(html);
   }
 
-  if (!body) {
-    return null;
-  }
-
-  return body.trim();
+  return (body ?? "").trim();
 };
 
 // Parse optional extra request headers from TICKET_API_HEADERS (a JSON object

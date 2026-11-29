@@ -250,6 +250,31 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('should send an empty string, not null, for an attachment-only email', async () => {
+    const emailContent = `From: John Doe <john@example.com>
+To: support@example.com
+Subject: Only attachment
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="b1"
+
+--b1
+Content-Type: text/plain; name="a.txt"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="a.txt"
+
+VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
+
+--b1--
+`;
+    const message = messageMock(emailContent);
+
+    await worker.email(message, env, ctx);
+
+    const payload = JSON.parse(fetchMock.mock.lastCall![1]!.body as string);
+    expect(payload.message).toBe('');
+    expect(message.setReject).not.toHaveBeenCalled();
+  });
+
   it('should handle invalid email content', async () => {
     const emailContent = 'Invalid email content';
     const message = messageMock(emailContent);
