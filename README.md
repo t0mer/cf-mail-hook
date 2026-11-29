@@ -28,15 +28,15 @@ The worker reads its configuration from its environment. Set these in the Cloudf
 | `API_KEY` | No | If set, sent as `Authorization: Basic <API_KEY>`. Use the base64 value of `user:password`. Leave it unset when the API authenticates with headers. |
 | `TICKET_API_HEADERS` | No | JSON object of extra request headers, for example `{"X-Api-Key": "value"}`. `Accept` and `Content-Type` are always set by the worker and cannot be overridden. `Authorization` cannot be overridden when `API_KEY` is set. Store it as a secret, since it may contain credentials. |
 | `TRUSTED_AUTHSERV_ID` | Recommended | The authserv-id of the receiving mail server, as it appears at the start of its `Authentication-Results` header. When set, mail is forwarded only if that server reports a DMARC pass for the sender's domain; otherwise it is rejected. When unset, sender DMARC is not checked and a warning is logged. The worker does not know Cloudflare's authserv-id, so confirm it on a test message before relying on this check. |
+| `SAVE_ATTACHMENTS` | No | Set to `true` to save each attachment to an R2 bucket before forwarding the mail. Any other value, or no value, turns this off. Attachments are still included in the API request. |
+| `ATTACHMENTS_BUCKET` | If `SAVE_ATTACHMENTS` is `true` | R2 binding to the bucket. It is set per deployment, not in `wrangler.jsonc`, because the bucket name differs for each account. |
+| `LOG_DB` | No | D1 binding for the email log. When it is set, each forwarded email is recorded with its date, time, sender, subject, message ID and attachments. Rejected mail is not logged. It is set per deployment, not in `wrangler.jsonc`, because the database ID differs for each account. See [Logging to D1](#logging-to-d1). |
 
 ### Authenticating to the ticket API
 
 - **Basic auth:** set `API_KEY`. The worker sends it as `Authorization: Basic <API_KEY>`.
 - **Header auth:** leave `API_KEY` unset and put the headers in `TICKET_API_HEADERS`. For example, Cloudflare Access service tokens use `CF-Access-Client-Id` and `CF-Access-Client-Secret`. Any other scheme, such as `Authorization: Bearer …`, works the same way.
 
-| `SAVE_ATTACHMENTS` | No | Set to `true` to save each attachment to an R2 bucket before forwarding the mail. Any other value, or no value, turns this off. Attachments are still included in the API request. |
-| `ATTACHMENTS_BUCKET` | If `SAVE_ATTACHMENTS` is `true` | R2 binding to the bucket. It is set per deployment, not in `wrangler.jsonc`, because the bucket name differs for each account. |
-| `LOG_DB` | No | D1 binding for the email log. When it is set, each forwarded email is recorded with its date, time, sender, subject, message ID and attachments. Rejected mail is not logged. It is set per deployment, not in `wrangler.jsonc`, because the database ID differs for each account. See [Logging to D1](#logging-to-d1). |
 
 If `TICKET_API_URL` is missing, the worker rejects every email instead of sending a request. If `TICKET_API_HEADERS` is not a valid JSON object of strings, the worker rejects the email and logs a message that does not include the value.
 
