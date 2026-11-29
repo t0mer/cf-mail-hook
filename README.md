@@ -39,6 +39,32 @@ The worker reads its configuration from its environment. Set these in the Cloudf
 
 If `TICKET_API_URL` is missing, the worker rejects every email instead of sending a request. If `TICKET_API_HEADERS` is not a valid JSON object of strings, the worker rejects the email and logs a message that does not include the value.
 
+### Logging to D1
+
+When the `LOG_DB` binding is present, each forwarded email is recorded with its date, time, sender, subject, message ID and attachment list. Mail that is rejected is not logged. A failed D1 write is logged and does not affect the sender.
+
+1. Create the database and apply the schema in `migrations/`:
+
+   ```sh
+   npx wrangler d1 create email-log
+   npx wrangler d1 migrations apply email-log --remote
+   ```
+
+2. Bind it as `LOG_DB`, either in the dashboard (Settings → Bindings → D1 database) or in `wrangler.jsonc`:
+
+   ```jsonc
+   "d1_databases": [
+     { "binding": "LOG_DB", "database_name": "email-log", "database_id": "<database-id>" }
+   ]
+   ```
+
+Tables:
+
+- `emails` has `id`, `received_date` (`YYYY-MM-DD`), `received_time` (`HH:MM:SS`), `sender_name`, `sender_email`, `subject`, and `message_id`.
+- `email_attachments` has `email_id`, `position`, `filename`, `mime_type`, `size_bytes`, and `stored_key` (the R2 key, or `NULL` when `SAVE_ATTACHMENTS` is off).
+
+Dates and times are UTC.
+
 ### Saving attachments to R2
 
 1. Create a bucket in the Cloudflare dashboard (R2 Object Storage).
