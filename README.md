@@ -37,7 +37,7 @@ The worker reads its configuration from its environment. Set these in the Cloudf
 | `SAVE_ATTACHMENTS` | No | Set to `true` to save each attachment to an R2 bucket before forwarding the mail. Any other value, or no value, turns this off. Attachments are still included in the API request. |
 | `ATTACHMENTS_BUCKET` | If `SAVE_ATTACHMENTS` is `true` | R2 binding to the bucket. It is set per deployment, not in `wrangler.jsonc`, because the bucket name differs for each account. |
 
-If `TICKET_API_URL` is missing, the worker rejects every email instead of sending a request.
+If `TICKET_API_URL` is missing, the worker rejects every email instead of sending a request. If `TICKET_API_HEADERS` is not a valid JSON object of strings, the worker rejects the email and logs a message that does not include the value.
 
 ### Saving attachments to R2
 
@@ -52,7 +52,7 @@ If `TICKET_API_URL` is missing, the worker rejects every email instead of sendin
 
 3. Set `SAVE_ATTACHMENTS` to `true`.
 
-Each attachment is stored at `<sha256 of Message-ID>/<index>-<filename>` with its MIME type as the content type. The key depends only on the message, so a retried message overwrites its earlier copies. If the bucket binding is missing while saving is enabled, the worker rejects the mail. Nothing is deleted automatically. If `TICKET_API_HEADERS` is not a valid JSON object of strings, the worker rejects the email and logs a message that does not include the value.
+Each attachment is stored at `<sha256 of the raw message>/<index>-<filename>` with its MIME type as the content type. The key comes from the message bytes, not the `Message-ID`, so a sender cannot overwrite another message's attachments. A retry of the same mail overwrites its own copies. If the bucket binding is missing while saving is enabled, the worker rejects the mail. Nothing is deleted automatically.
 
 ## Behaviour
 
