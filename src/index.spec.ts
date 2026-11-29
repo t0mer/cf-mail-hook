@@ -290,6 +290,33 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
     expect(message.setReject).not.toHaveBeenCalled();
   });
 
+  it('should use the HTML part when the plain-text part is only whitespace', async () => {
+    const emailContent = [
+      'From: John Doe <john@example.com>',
+      'To: support@example.com',
+      'Subject: Blank text part',
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/alternative; boundary="ws"',
+      '',
+      '--ws',
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      '   ',
+      '--ws',
+      'Content-Type: text/html; charset=utf-8',
+      '',
+      '<p>Hello from HTML</p>',
+      '--ws--',
+      '',
+    ].join('\r\n');
+    const message = messageMock(emailContent);
+
+    await worker.email(message, env, ctx);
+
+    const payload = JSON.parse(fetchMock.mock.lastCall![1]!.body as string);
+    expect(payload.message).toBe('Hello from HTML');
+  });
+
   it('should convert at most the first 1,000,000 characters of HTML', async () => {
     const emailContent = [
       'From: John Doe <john@example.com>',

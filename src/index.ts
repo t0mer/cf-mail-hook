@@ -161,12 +161,13 @@ const MAX_HTML_CHARS = 1_000_000;
 const parseContent = (text?: string, html?: string): string => {
   // Extract body (prefer plain text, fallback to HTML conversion).
   // Always returns a string so the API gets "" rather than null.
-  let body = text;
+  // A whitespace-only text part counts as empty, so the HTML part is used.
+  let body = (text ?? "").trim();
   if (!body && html) {
-    body = convert(html.slice(0, MAX_HTML_CHARS));
+    body = convert(html.slice(0, MAX_HTML_CHARS)).trim();
   }
 
-  return (body ?? "").trim();
+  return body;
 };
 
 // Parse optional extra request headers from TICKET_API_HEADERS (a JSON object
