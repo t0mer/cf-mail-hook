@@ -240,6 +240,16 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('should reject without calling the API when the From header is missing', async () => {
+    const emailContent = 'To: support@example.com\r\nSubject: No sender\r\n\r\nThis is a test email message.\r\n';
+    const message = messageMock(emailContent);
+
+    await worker.email(message, env, ctx);
+
+    expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('should handle invalid email content', async () => {
     const emailContent = 'Invalid email content';
     const message = messageMock(emailContent);

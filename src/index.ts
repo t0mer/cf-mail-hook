@@ -57,6 +57,13 @@ export default {
         attachmentEncoding: "base64",
       });
 
+      // A ticket needs a sender; reject mail that has no usable From address.
+      if (!email.from?.address) {
+        console.error("Rejecting email without a From address.");
+        message.setReject("Failed to process email.");
+        return;
+      }
+
       let body = parseContent(email.text, email.html);
 
       // Prepare payload for the API
