@@ -338,6 +338,27 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('should send a content hash as message_id when Message-ID is missing', async () => {
+    const emailContent = 'From: John Doe <john@example.com>\r\nTo: support@example.com\r\nSubject: No id\r\n\r\nSame body.\r\n';
+
+    await worker.email(messageMock(emailContent), env, ctx);
+    await worker.email(messageMock(emailContent), env, ctx);
+
+    const first = JSON.parse(fetchMock.mock.calls[0]![1]!.body as string);
+    const second = JSON.parse(fetchMock.mock.calls[1]![1]!.body as string);
+    expect(first.message_id).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(second.message_id).toBe(first.message_id);
+  });
+
+  it('should send the Message-ID header as message_id when present', async () => {
+    const emailContent = 'From: John Doe <john@example.com>\r\nMessage-ID: <abc123@example.com>\r\nTo: support@example.com\r\nSubject: Has id\r\n\r\nBody.\r\n';
+
+    await worker.email(messageMock(emailContent), env, ctx);
+
+    const payload = JSON.parse(fetchMock.mock.lastCall![1]!.body as string);
+    expect(payload.message_id).toBe('<abc123@example.com>');
+  });
+
   it('should handle invalid email content', async () => {
     const emailContent = 'Invalid email content';
     const message = messageMock(emailContent);

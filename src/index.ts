@@ -18,6 +18,12 @@ const sanitizeFilename = (name?: string): string => {
 const sanitizeMimeType = (mimeType?: string): string =>
   mimeType && MIME_TYPE_PATTERN.test(mimeType) ? mimeType.toLowerCase() : "application/octet-stream";
 
+const sha256Prefixed = async (data: ArrayBuffer): Promise<string> => {
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `sha256:${hex}`;
+};
+
 // Upper bound on HTML converted to text, so hostile markup cannot burn CPU.
 const MAX_HTML_CHARS = 1_000_000;
 
@@ -75,8 +81,11 @@ export default {
     }
 
     try {
+      // Read the message once so it can be parsed and, if needed, hashed.
+      const raw = await new Response(message.raw).arrayBuffer();
+
       // Parse email with base64 encoding for attachments
-      const email = await PostalMime.parse(message.raw, {
+      const email = await PostalMime.parse(raw, {
         attachmentEncoding: "base64",
       });
 
@@ -97,7 +106,8 @@ export default {
         message: body,
         source: "email",
         reply_to: email.replyTo?.[0]?.address ?? email.from?.address ?? message.from,
-        message_id: email.messageId,
+        // Without a Message-ID, a content hash lets the API deduplicate retries.
+        message_id: email.messageId ?? (await sha256Prefixed(raw)),
         attachments: email.attachments.map((attachment) => ({
           filename: sanitizeFilename(attachment.filename),
           mimeType: sanitizeMimeType(attachment.mimeType),
