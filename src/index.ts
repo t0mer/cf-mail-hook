@@ -32,14 +32,14 @@ const toBytes = (content: ArrayBuffer | Uint8Array | string): Uint8Array =>
     ? Uint8Array.from(atob(content), (char) => char.charCodeAt(0))
     : new Uint8Array(content);
 
-// Save each attachment to R2 under <hash of message id>/<index>-<filename>.
-// The key depends only on the message, so a retried message overwrites its
-// earlier copies instead of duplicating them.
-const storeAttachments = async (bucket: R2Bucket, messageId: string, attachments: Attachment[]): Promise<void> => {
-  const prefix = await sha256Hex(new TextEncoder().encode(messageId));
+// Save each attachment to R2 under <hash of raw message>/<index>-<filename>.
+// The key comes from the message bytes, not from the sender-chosen Message-ID,
+// so a sender cannot overwrite another message's attachments. A retry of the
+// same mail has identical bytes and overwrites its own copies.
+const storeAttachments = async (bucket: R2Bucket, rawHash: string, attachments: Attachment[]): Promise<void> => {
   await Promise.all(
     attachments.map((attachment, index) =>
-      bucket.put(`${prefix}/${index}-${sanitizeFilename(attachment.filename)}`, toBytes(attachment.content), {
+      bucket.put(`${rawHash}/${index}-${sanitizeFilename(attachment.filename)}`, toBytes(attachment.content), {
         httpMetadata: { contentType: sanitizeMimeType(attachment.mimeType) },
       }),
     ),
@@ -196,7 +196,7 @@ export default {
           message.setReject("Failed to process email.");
           return;
         }
-        await storeAttachments(env.ATTACHMENTS_BUCKET, messageId, email.attachments);
+        await storeAttachments(env.ATTACHMENTS_BUCKET, await sha256Hex(raw), email.attachments);
       }
 
       // Prepare payload for the API

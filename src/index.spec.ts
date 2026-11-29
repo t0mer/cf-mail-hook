@@ -532,6 +532,19 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
       expect(message.setReject).not.toHaveBeenCalled();
     });
 
+    it('should not let a reused Message-ID overwrite another message\'s attachments', async () => {
+      const bucket = { put: vi.fn().mockResolvedValue(undefined) };
+      const other = attachmentEmail.replace('Body.', 'A different body.');
+      const saveEnv = { ...env, SAVE_ATTACHMENTS: 'true', ATTACHMENTS_BUCKET: bucket as unknown as R2Bucket };
+
+      await worker.email(messageMock(attachmentEmail), saveEnv, ctx);
+      await worker.email(messageMock(other), saveEnv, ctx);
+
+      const [firstKey] = bucket.put.mock.calls[0]!;
+      const [secondKey] = bucket.put.mock.calls[1]!;
+      expect(secondKey).not.toBe(firstKey);
+    });
+
     it('should not store attachments when SAVE_ATTACHMENTS is unset or not "true"', async () => {
       const bucket = { put: vi.fn().mockResolvedValue(undefined) };
 
