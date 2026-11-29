@@ -32,7 +32,7 @@ export default {
         email: email.from.address,
         message: body,
         source: "email",
-        reply_to: message.to,
+        reply_to: email.replyTo?.[0]?.address ?? email.from?.address ?? message.from,
         message_id: email.messageId,
         attachments: email.attachments.map((attachment) => ({
           filename: attachment.filename || "unnamed_attachment",

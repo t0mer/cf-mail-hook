@@ -65,6 +65,7 @@ describe('email worker', () => {
         subject: 'Test Email',
         name: 'John Doe',
         email: 'john@example.com',
+        reply_to: 'john@example.com',
         message: 'This is a test email message.'
       });
     }
@@ -122,6 +123,19 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
     }
 
     expect(message.setReject).not.toHaveBeenCalled();
+  });
+
+  it('should use the Reply-To address as reply_to', async () => {
+    const emailContent = 'From: John Doe <john@example.com>\r\nReply-To: help@example.com\r\nTo: support@example.com\r\nSubject: Test Email\r\n\r\nThis is a test email message.\r\n';
+    const message = messageMock(emailContent);
+
+    await worker.email(message, env, ctx);
+
+    const lastCall = fetchMock.mock.lastCall;
+    expect(lastCall).toBeDefined();
+    expect(JSON.parse(lastCall![1]!.body as string)).toMatchObject({
+      reply_to: 'help@example.com'
+    });
   });
 
   it('should handle API call failure', async () => {
