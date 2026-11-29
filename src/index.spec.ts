@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import worker from './index';
 
 const env = { API_KEY: 'mock_api_key' };
@@ -50,6 +50,10 @@ const fetchArgs = {
 }
 
 describe('email worker', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
   it('should process email and send to API', async () => {
     const emailContent = 'From: John Doe <john@example.com>\r\nTo: support@example.com\r\nSubject: Test Email\r\n\r\nThis is a test email message.\r\n';
     const message = messageMock(emailContent);
@@ -141,7 +145,7 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
   it('should handle API call failure', async () => {
     const emailContent = 'From: John Doe <john@example.com>\r\nTo: support@example.com\r\nSubject: Test Email\r\n\r\nThis is a test email message.\r\n';
     const message = messageMock(emailContent);
-    vi.spyOn(global, 'fetch').mockResolvedValue({
+    fetchMock.mockResolvedValueOnce({
       ok: false,
       status: 500,
       statusText: 'OK',
