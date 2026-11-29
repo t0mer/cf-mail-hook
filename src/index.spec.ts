@@ -163,8 +163,6 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
     const emailContent = 'Invalid email content';
     const message = messageMock(emailContent);
 
-    const fetchMock = vi.spyOn(global, 'fetch');
-
     await worker.email(message, env, ctx);
 
     expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
