@@ -27,7 +27,7 @@ The worker reads its configuration from its environment. Set these in the Cloudf
 | `TICKET_API_URL` | Yes | URL that receives each email as a `POST` JSON request. |
 | `API_KEY` | No | If set, sent as `Authorization: Basic <API_KEY>`. Use the base64 value of `user:password`. Leave it unset when the API authenticates with headers. |
 | `TICKET_API_HEADERS` | No | JSON object of extra request headers, for example `{"X-Api-Key": "value"}`. `Accept` and `Content-Type` are always set by the worker and cannot be overridden. `Authorization` cannot be overridden when `API_KEY` is set. Store it as a secret, since it may contain credentials. |
-| `TRUSTED_AUTHSERV_ID` | Recommended | The authserv-id of the receiving mail server, as it appears at the start of its `Authentication-Results` header. When set, mail is forwarded only if that server reports a DMARC pass for the sender's domain; otherwise it is rejected. When unset, sender DMARC is not checked and a warning is logged. The worker does not know Cloudflare's authserv-id, so confirm it on a test message before relying on this check. |
+| `TRUSTED_AUTHSERV_ID` | Recommended | The authserv-id of the receiving mail server, as it appears at the start of its `Authentication-Results` header. Comments and a version number after it are ignored. When set, mail is forwarded only if that server reports a DMARC pass for the sender's domain; otherwise it is rejected. When unset, sender DMARC is not checked and a warning is logged. The worker does not know Cloudflare's authserv-id, so confirm it on a test message before relying on this check. |
 | `SAVE_ATTACHMENTS` | No | Set to `true` to save each attachment to an R2 bucket before forwarding the mail. Any other value, or no value, turns this off. Attachments are still included in the API request. |
 | `ATTACHMENTS_BUCKET` | If `SAVE_ATTACHMENTS` is `true` | R2 binding to the bucket. It is set per deployment, not in `wrangler.jsonc`, because the bucket name differs for each account. |
 | `LOG_DB` | No | D1 binding for the email log. When it is set, each forwarded email is recorded with its date, time, sender, subject, message ID and attachments. Rejected mail is not logged. It is set per deployment, not in `wrangler.jsonc`, because the database ID differs for each account. See [Logging to D1](#logging-to-d1). |
@@ -79,7 +79,7 @@ Dates and times are UTC.
 
 3. Set `SAVE_ATTACHMENTS` to `true`.
 
-Each attachment is stored at `<sha256 of the raw message>/<index>-<filename>` with its MIME type as the content type. The key comes from the message bytes, not the `Message-ID`, so a sender cannot overwrite another message's attachments. A retry of the same mail overwrites its own copies. If the bucket binding is missing while saving is enabled, the worker rejects the mail. Nothing is deleted automatically.
+Each attachment is stored at `<sha256 of the raw message>/<index>-<filename>` with its MIME type as the content type. The key comes from the message bytes, not the `Message-ID`, so a sender cannot overwrite another message's attachments. A retry of the same mail overwrites its own copies. If the bucket binding is missing while saving is enabled, the worker rejects the mail. If the mail is rejected after its attachments were saved (for example, the ticket API fails), those attachments are deleted again.
 
 ## Behaviour
 
