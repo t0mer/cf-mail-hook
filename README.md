@@ -34,7 +34,25 @@ The worker reads its configuration from its environment. Set these in the Cloudf
 - **Basic auth:** set `API_KEY`. The worker sends it as `Authorization: Basic <API_KEY>`.
 - **Header auth:** leave `API_KEY` unset and put the headers in `TICKET_API_HEADERS`. For example, Cloudflare Access service tokens use `CF-Access-Client-Id` and `CF-Access-Client-Secret`. Any other scheme, such as `Authorization: Bearer …`, works the same way.
 
-If `TICKET_API_URL` is missing, the worker rejects every email instead of sending a request. If `TICKET_API_HEADERS` is not a valid JSON object of strings, the worker rejects the email and logs a message that does not include the value.
+| `SAVE_ATTACHMENTS` | No | Set to `true` to save each attachment to an R2 bucket before forwarding the mail. Any other value, or no value, turns this off. Attachments are still included in the API request. |
+| `ATTACHMENTS_BUCKET` | If `SAVE_ATTACHMENTS` is `true` | R2 binding to the bucket. It is set per deployment, not in `wrangler.jsonc`, because the bucket name differs for each account. |
+
+If `TICKET_API_URL` is missing, the worker rejects every email instead of sending a request.
+
+### Saving attachments to R2
+
+1. Create a bucket in the Cloudflare dashboard (R2 Object Storage).
+2. Bind it as `ATTACHMENTS_BUCKET`, either in the dashboard (Settings → Bindings → R2 bucket) or in `wrangler.jsonc`:
+
+   ```jsonc
+   "r2_buckets": [
+     { "binding": "ATTACHMENTS_BUCKET", "bucket_name": "<your-bucket>" }
+   ]
+   ```
+
+3. Set `SAVE_ATTACHMENTS` to `true`.
+
+Each attachment is stored at `<sha256 of Message-ID>/<index>-<filename>` with its MIME type as the content type. The key depends only on the message, so a retried message overwrites its earlier copies. If the bucket binding is missing while saving is enabled, the worker rejects the mail. Nothing is deleted automatically. If `TICKET_API_HEADERS` is not a valid JSON object of strings, the worker rejects the email and logs a message that does not include the value.
 
 ## Behaviour
 
