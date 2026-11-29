@@ -17,8 +17,8 @@ const parseContent = (text?: string, html?: string): string | null => {
 
 export default {
   async email(message, env, ctx) {
-    if (!env.API_KEY) {
-      console.error("API_KEY secret is not configured; rejecting email.");
+    if (!env.API_KEY || !env.TICKET_API_URL) {
+      console.error("API_KEY or TICKET_API_URL is not configured; rejecting email.");
       message.setReject("Failed to process email.");
       return;
     }
@@ -48,7 +48,7 @@ export default {
       });
 
       // API Call with Basic Authentication
-      const apiResponse = await fetch("https://example.com/api/tickets", {
+      const apiResponse = await fetch(env.TICKET_API_URL, {
         method: "POST",
         headers: {
           Accept: "application/json",

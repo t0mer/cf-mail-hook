@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import worker from './index';
 
-const env = { API_KEY: 'mock_api_key' };
+const env = { API_KEY: 'mock_api_key', TICKET_API_URL: 'https://example.com/api/tickets' };
 const ctx = {
   waitUntil: vi.fn(),
   passThroughOnException: vi.fn(),
@@ -60,7 +60,7 @@ describe('email worker', () => {
 
     await worker.email(message, env, ctx);
 
-    expect(fetchMock).toHaveBeenCalledWith('https://example.com/api/tickets', fetchArgs);
+    expect(fetchMock).toHaveBeenCalledWith(env.TICKET_API_URL, fetchArgs);
 
     const lastCall = fetchMock.mock.lastCall;
     if (lastCall && lastCall[1] && typeof lastCall[1].body === 'string') {
@@ -107,7 +107,7 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
     await worker.email(message, env, ctx);
 
     const lastCall = fetchMock.mock.lastCall;
-    expect(fetchMock).toHaveBeenCalledWith('https://example.com/api/tickets', fetchArgs);
+    expect(fetchMock).toHaveBeenCalledWith(env.TICKET_API_URL, fetchArgs);
 
     if (lastCall && lastCall[1] && typeof lastCall[1].body === 'string') {
       const payload = JSON.parse(lastCall[1].body);
@@ -163,7 +163,17 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
     const emailContent = 'From: John Doe <john@example.com>\r\nTo: support@example.com\r\nSubject: Test Email\r\n\r\nThis is a test email message.\r\n';
     const message = messageMock(emailContent);
 
-    await worker.email(message, { API_KEY: '' }, ctx);
+    await worker.email(message, { ...env, API_KEY: '' }, ctx);
+
+    expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('should reject without calling the API when TICKET_API_URL is missing', async () => {
+    const emailContent = 'From: John Doe <john@example.com>\r\nTo: support@example.com\r\nSubject: Test Email\r\n\r\nThis is a test email message.\r\n';
+    const message = messageMock(emailContent);
+
+    await worker.email(message, { ...env, TICKET_API_URL: '' }, ctx);
 
     expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
     expect(fetchMock).not.toHaveBeenCalled();
