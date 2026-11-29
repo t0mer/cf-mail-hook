@@ -56,6 +56,7 @@ export default {
           Authorization: `Basic ${env.API_KEY}`,
         },
         body: payload,
+        signal: AbortSignal.timeout(10_000),
       });
 
       // Check API response

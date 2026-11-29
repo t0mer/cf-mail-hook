@@ -46,7 +46,8 @@ const fetchArgs = {
     'Content-Type': 'application/json',
     'Authorization': `Basic ${env.API_KEY}`
   },
-  body: expect.any(String)
+  body: expect.any(String),
+  signal: expect.any(AbortSignal)
 }
 
 describe('email worker', () => {
