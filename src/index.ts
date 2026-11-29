@@ -24,6 +24,37 @@ const sha256Prefixed = async (data: ArrayBuffer): Promise<string> => {
   return `sha256:${hex}`;
 };
 
+// Waits before each retry of a transient failure; total attempts = length + 1.
+const RETRY_DELAYS_MS = [500, 1500];
+
+const isTransientStatus = (status: number): boolean => status === 429 || status >= 500;
+
+// POST the ticket, retrying network errors, 429 and 5xx. Other 4xx responses
+// are returned immediately. Each attempt has its own 10 s timeout.
+const postTicket = async (url: string, headers: Record<string, string>, body: string): Promise<Response> => {
+  for (let attempt = 0; ; attempt++) {
+    const canRetry = attempt < RETRY_DELAYS_MS.length;
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers,
+        body,
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!isTransientStatus(response.status) || !canRetry) {
+        return response;
+      }
+      console.warn(`API returned ${response.status}; retrying (attempt ${attempt + 1}).`);
+    } catch (error) {
+      if (!canRetry) {
+        throw error;
+      }
+      console.warn(`API request failed; retrying (attempt ${attempt + 1}).`, error);
+    }
+    await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
+  }
+};
+
 // Upper bound on HTML converted to text, so hostile markup cannot burn CPU.
 const MAX_HTML_CHARS = 1_000_000;
 
@@ -135,17 +166,12 @@ export default {
       const extraHeaders = parseExtraHeaders(env.TICKET_API_HEADERS);
 
       // API Call with Basic Authentication
-      const apiResponse = await fetch(env.TICKET_API_URL, {
-        method: "POST",
-        headers: {
-          ...extraHeaders,
-          Accept: "application/json",
-          "Content-Type": "application/json",
-          Authorization: `Basic ${env.API_KEY}`,
-        },
-        body: payload,
-        signal: AbortSignal.timeout(10_000),
-      });
+      const apiResponse = await postTicket(env.TICKET_API_URL, {
+        ...extraHeaders,
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        Authorization: `Basic ${env.API_KEY}`,
+      }, payload);
 
       // Check API response
       if (!apiResponse.ok) {

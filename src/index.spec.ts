@@ -146,7 +146,7 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
     const message = messageMock(emailContent);
     fetchMock.mockResolvedValueOnce({
       ok: false,
-      status: 500,
+      status: 400,
       statusText: 'OK',
       headers: new Headers(),
       clone: () => ({} as Response),
@@ -184,8 +184,8 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
     const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     fetchMock.mockResolvedValueOnce({
       ok: false,
-      status: 500,
-      statusText: 'Internal Server Error',
+      status: 400,
+      statusText: 'Bad Request',
       headers: new Headers(),
       clone: () => ({} as Response),
       text: () => Promise.resolve('echoed-customer-data'),
@@ -194,7 +194,7 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
     await worker.email(message, env, ctx);
 
     const logged = consoleSpy.mock.calls.flat().map(String).join(' ');
-    expect(logged).toContain('500');
+    expect(logged).toContain('400');
     expect(logged).not.toContain('echoed-customer-data');
     consoleSpy.mockRestore();
   });
@@ -377,6 +377,45 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(message.setReject).not.toHaveBeenCalled();
+  });
+
+  it('should retry 503 responses and forward when a retry succeeds', async () => {
+    const emailContent = 'From: John Doe <john@example.com>\r\nTo: support@example.com\r\nSubject: Retry\r\n\r\nBody.\r\n';
+    const message = messageMock(emailContent);
+    const unavailable = { ok: false, status: 503, statusText: 'Unavailable', headers: new Headers(), clone: () => ({} as Response), text: () => Promise.resolve('') } as Response;
+    fetchMock.mockResolvedValueOnce(unavailable).mockResolvedValueOnce(unavailable);
+
+    await worker.email(message, env, ctx);
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(message.setReject).not.toHaveBeenCalled();
+  });
+
+  it('should retry network errors and reject after the last attempt', async () => {
+    const emailContent = 'From: John Doe <john@example.com>\r\nTo: support@example.com\r\nSubject: Down\r\n\r\nBody.\r\n';
+    const message = messageMock(emailContent);
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    fetchMock
+      .mockRejectedValueOnce(new TypeError('network down'))
+      .mockRejectedValueOnce(new TypeError('network down'))
+      .mockRejectedValueOnce(new TypeError('network down'));
+
+    await worker.email(message, env, ctx);
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
+    warnSpy.mockRestore();
+  });
+
+  it('should not retry a 4xx response', async () => {
+    const emailContent = 'From: John Doe <john@example.com>\r\nTo: support@example.com\r\nSubject: Bad\r\n\r\nBody.\r\n';
+    const message = messageMock(emailContent);
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 400, statusText: 'Bad Request', headers: new Headers(), clone: () => ({} as Response), text: () => Promise.resolve('') } as Response);
+
+    await worker.email(message, env, ctx);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
   });
 
   it('should handle invalid email content', async () => {
