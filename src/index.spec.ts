@@ -64,16 +64,15 @@ describe('email worker', () => {
     expect(fetchMock).toHaveBeenCalledWith(env.TICKET_API_URL, fetchArgs);
 
     const lastCall = fetchMock.mock.lastCall;
-    if (lastCall && lastCall[1] && typeof lastCall[1].body === 'string') {
-      const payload = JSON.parse(lastCall[1].body);
-      expect(payload).toMatchObject({
-        subject: 'Test Email',
-        name: 'John Doe',
-        email: 'john@example.com',
-        reply_to: 'john@example.com',
-        message: 'This is a test email message.'
-      });
-    }
+    expect(lastCall).toBeDefined();
+    const payload = JSON.parse(lastCall![1]!.body as string);
+    expect(payload).toMatchObject({
+      subject: 'Test Email',
+      name: 'John Doe',
+      email: 'john@example.com',
+      reply_to: 'john@example.com',
+      message: 'This is a test email message.'
+    });
 
     expect(message.setReject).not.toHaveBeenCalled();
   });
@@ -110,22 +109,21 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
     const lastCall = fetchMock.mock.lastCall;
     expect(fetchMock).toHaveBeenCalledWith(env.TICKET_API_URL, fetchArgs);
 
-    if (lastCall && lastCall[1] && typeof lastCall[1].body === 'string') {
-      const payload = JSON.parse(lastCall[1].body);
-      expect(payload).toMatchObject({
-        subject: 'Email with Attachment',
-        name: 'John Doe',
-        email: 'john@example.com',
-        message: 'This is the email body.\n\n--\nRegards\nTest User',
-        attachments: [
-          {
-            filename: 'attachment.txt',
-            mimeType: 'text/plain',
-            content: 'VGhpcyBpcyBhbiBhdHRhY2htZW50Lg=='
-          }
-        ]
-      });
-    }
+    expect(lastCall).toBeDefined();
+    const payload = JSON.parse(lastCall![1]!.body as string);
+    expect(payload).toMatchObject({
+      subject: 'Email with Attachment',
+      name: 'John Doe',
+      email: 'john@example.com',
+      message: 'This is the email body.\n\n--\nRegards\nTest User',
+      attachments: [
+        {
+          filename: 'attachment.txt',
+          mimeType: 'text/plain',
+          content: 'VGhpcyBpcyBhbiBhdHRhY2htZW50Lg=='
+        }
+      ]
+    });
 
     expect(message.setReject).not.toHaveBeenCalled();
   });
