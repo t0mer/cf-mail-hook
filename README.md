@@ -29,8 +29,8 @@ The worker reads its configuration from its environment. Set these in the Cloudf
 | `TICKET_API_HEADERS` | No | JSON object of extra request headers, for example `{"X-Api-Key": "value"}`. `Accept` and `Content-Type` are always set by the worker and cannot be overridden. `Authorization` cannot be overridden when `API_KEY` is set. Store it as a secret, since it may contain credentials. |
 | `TRUSTED_AUTHSERV_ID` | Recommended | The authserv-id of the receiving mail server, as it appears at the start of its `Authentication-Results` header. Comments and a version number after it are ignored. When set, mail is forwarded only if that server reports a DMARC pass for the sender's domain; otherwise it is rejected. When unset, sender DMARC is not checked and a warning is logged. The worker does not know Cloudflare's authserv-id, so confirm it on a test message before relying on this check. |
 | `SAVE_ATTACHMENTS` | No | Set to `true` to save each attachment to an R2 bucket before forwarding the mail. Any other value, or no value, turns this off. Attachments are still included in the API request. |
-| `ATTACHMENTS_BUCKET` | If `SAVE_ATTACHMENTS` is `true` | R2 binding to the bucket. It is set per deployment, not in `wrangler.jsonc`, because the bucket name differs for each account. |
-| `LOG_DB` | No | D1 binding for the email log. When it is set, each forwarded email is recorded with its date, time, sender, subject, message ID and attachments. Rejected mail is not logged. It is set per deployment, not in `wrangler.jsonc`, because the database ID differs for each account. See [Logging to D1](#logging-to-d1). |
+| `ATTACHMENTS_BUCKET` | If `SAVE_ATTACHMENTS` is `true` | R2 binding to the bucket `mailhook-attachments`. The GitHub Actions deploy creates the bucket and the binding. |
+| `LOG_DB` | No | D1 binding for the email log. When it is set, each forwarded email is recorded with its date, time, sender, subject, message ID and attachments. Rejected mail is not logged. The GitHub Actions deploy creates the database `email-log` and the binding. See [Logging to D1](#logging-to-d1). |
 
 ### Authenticating to the ticket API
 
@@ -44,20 +44,14 @@ If `TICKET_API_URL` is missing, the worker rejects every email instead of sendin
 
 When the `LOG_DB` binding is present, each forwarded email is recorded with its date, time, sender, subject, message ID and attachment list. Mail that is rejected is not logged. A failed D1 write is logged and does not affect the sender.
 
-1. Create the database and apply the schema in `migrations/`:
+The GitHub Actions deploy creates the database `email-log` if it does not exist, applies each SQL file in `migrations/`, and binds it as `LOG_DB`. The database ID is looked up at deploy time and is not stored in the repository.
 
-   ```sh
-   npx wrangler d1 create email-log
-   npx wrangler d1 migrations apply email-log --remote
-   ```
+To set it up without the workflow, create the database, apply the schema, and bind it in the dashboard (Settings → Bindings → D1 database):
 
-2. Bind it as `LOG_DB`, either in the dashboard (Settings → Bindings → D1 database) or in `wrangler.jsonc`:
-
-   ```jsonc
-   "d1_databases": [
-     { "binding": "LOG_DB", "database_name": "email-log", "database_id": "<database-id>" }
-   ]
-   ```
+```sh
+npx wrangler d1 create email-log
+npx wrangler d1 execute email-log --remote --file migrations/0001_create_email_log.sql
+```
 
 Tables:
 
@@ -68,16 +62,9 @@ Dates and times are UTC.
 
 ### Saving attachments to R2
 
-1. Create a bucket in the Cloudflare dashboard (R2 Object Storage).
-2. Bind it as `ATTACHMENTS_BUCKET`, either in the dashboard (Settings → Bindings → R2 bucket) or in `wrangler.jsonc`:
+The GitHub Actions deploy creates the bucket `mailhook-attachments` if it does not exist and binds it as `ATTACHMENTS_BUCKET`. To set it up without the workflow, create a bucket in the dashboard (R2 Object Storage) and bind it as `ATTACHMENTS_BUCKET` (Settings → Bindings → R2 bucket).
 
-   ```jsonc
-   "r2_buckets": [
-     { "binding": "ATTACHMENTS_BUCKET", "bucket_name": "<your-bucket>" }
-   ]
-   ```
-
-3. Set `SAVE_ATTACHMENTS` to `true`.
+Set `SAVE_ATTACHMENTS` to `true` to turn saving on.
 
 Each attachment is stored at `<sha256 of the raw message>/<index>-<filename>` with its MIME type as the content type. The key comes from the message bytes, not the `Message-ID`, so a sender cannot overwrite another message's attachments. A retry of the same mail overwrites its own copies. If the bucket binding is missing while saving is enabled, the worker rejects the mail. If the mail is rejected after its attachments were saved (for example, the ticket API fails), those attachments are deleted again.
 
@@ -116,9 +103,11 @@ The workflow in `.github/workflows/deploy.yml` runs the typecheck and tests on e
 
 A manual run from any other branch runs only the tests. The deploy job runs only for `main`, so a feature branch cannot deploy to production.
 
+Each deploy creates the R2 bucket `mailhook-attachments` and the D1 database `email-log` if they are missing, applies the D1 schema, and binds both to the worker (see [Logging to D1](#logging-to-d1) and [Saving attachments to R2](#saving-attachments-to-r2)). A binding with the same name set in the dashboard is replaced on deploy.
+
 The repository needs two secrets (Settings → Secrets and variables → Actions):
 
 | Secret | Description |
 |---|---|
-| `CLOUDFLARE_API_TOKEN` | API token with permission to edit Workers scripts for the account. |
+| `CLOUDFLARE_API_TOKEN` | API token for the account with **Workers Scripts: Edit**, **Workers R2 Storage: Edit** and **D1: Edit** permissions. |
 | `CLOUDFLARE_ACCOUNT_ID` | The account ID shown in the Cloudflare dashboard. |
