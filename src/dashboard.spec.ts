@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeAll } from 'vitest';
 import worker from './index';
 import { createSessionToken, SESSION_COOKIE } from './dashboard-session';
+import type { DateRange, Summary } from './dashboard-summary';
 
 const USER = 'admin';
 const PASSWORD = 'secret-pass';
@@ -265,5 +266,106 @@ describe('dashboard data', () => {
     const list = calls.find((call) => call.sql.includes('FROM rejected_emails'))!;
     expect(list.sql).toContain('reason = ?');
     expect(list.args).toContain('api_rejected');
+  });
+});
+
+// Like d1Mock, but the answer depends on the SQL and the bound arguments.
+const routedDb = (answer: (sql: string, args: unknown[]) => { rows?: unknown[]; first?: unknown }) => {
+  const calls: { sql: string; args: unknown[] }[] = [];
+  const db = {
+    prepare: (sql: string) => ({
+      bind: (...args: unknown[]) => {
+        calls.push({ sql, args });
+        const reply = answer(sql, args);
+        return {
+          all: async () => ({ results: reply.rows ?? [] }),
+          first: async () => reply.first ?? null,
+        };
+      },
+    }),
+  };
+  return { db: db as unknown as D1Database, calls };
+};
+
+describe('dashboard summary', () => {
+  it('should return 400 for a malformed, reversed or over-long range', async () => {
+    const { db } = d1Mock();
+    const env = { ...dashboardEnv, LOG_DB: db } as unknown as Env;
+    expect((await send(authed('/api/summary?from=2026-02-30&to=2026-03-01'), env)).status).toBe(400);
+    expect((await send(authed('/api/summary?from=2026-03-05&to=2026-03-01'), env)).status).toBe(400);
+    expect((await send(authed('/api/summary?from=2020-01-01&to=2026-03-01'), env)).status).toBe(400);
+    expect((await send(authed('/api/summary?to=nope'), env)).status).toBe(400);
+  });
+
+  it('should compare the range with the period of the same length just before it', async () => {
+    const { db, calls } = routedDb(() => ({}));
+    await send(authed('/api/summary?from=2026-03-01&to=2026-03-03'), { ...dashboardEnv, LOG_DB: db } as unknown as Env);
+
+    const emailCounts = calls.filter((c) => c.sql.includes('FROM emails WHERE received_date BETWEEN'));
+    const bounds = emailCounts.map((c) => c.args);
+    expect(bounds).toContainEqual(['2026-03-01', '2026-03-03']);
+    expect(bounds).toContainEqual(['2026-02-26', '2026-02-28']);
+  });
+
+  it('should default to the last 30 days ending today', async () => {
+    const { db, calls } = routedDb(() => ({}));
+    const response = await send(authed('/api/summary'), { ...dashboardEnv, LOG_DB: db } as unknown as Env);
+    const body = (await response.json()) as { range: DateRange; daily: unknown[] };
+
+    expect(body.range.days).toBe(30);
+    expect(body.daily).toHaveLength(30);
+    const today = new Date().toISOString().slice(0, 10);
+    expect(body.range.to).toBe(today);
+    expect(calls.some((c) => c.args.includes(body.range.from))).toBe(true);
+  });
+
+  it('should return totals, zero-filled daily counts, reasons and top senders', async () => {
+    const { db } = routedDb((sql, args) => {
+      const current = args[0] === '2026-03-01';
+      if (sql.includes('JOIN email_attachments') || sql.includes('JOIN emails')) {
+        return { first: current ? { n: 3, bytes: 300 } : { n: 1, bytes: 10 } };
+      }
+      if (sql.includes('COUNT(*) AS n FROM emails WHERE') && !sql.includes('GROUP BY')) {
+        return { first: { n: current ? 4 : 2 } };
+      }
+      if (sql.includes('COUNT(*) AS n FROM rejected_emails') && !sql.includes('GROUP BY')) {
+        return { first: { n: current ? 1 : 5 } };
+      }
+      if (sql.includes('GROUP BY received_date') && sql.includes('FROM emails')) {
+        return { rows: [{ date: '2026-03-02', n: 3 }] };
+      }
+      if (sql.includes('GROUP BY received_date') && sql.includes('rejected_emails')) {
+        return { rows: [{ date: '2026-03-03', n: 1 }] };
+      }
+      if (sql.includes('GROUP BY reason')) {
+        return { rows: [{ reason: 'api_rejected', n: 1 }] };
+      }
+      if (sql.includes('GROUP BY sender_email')) {
+        return { rows: [{ sender_email: 'a@example.com', n: 3 }] };
+      }
+      return {};
+    });
+
+    const response = await send(authed('/api/summary?from=2026-03-01&to=2026-03-03'), { ...dashboardEnv, LOG_DB: db } as unknown as Env);
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as Summary;
+
+    expect(body.range).toEqual({ from: '2026-03-01', to: '2026-03-03', days: 3 });
+    expect(body.previous).toEqual({ from: '2026-02-26', to: '2026-02-28' });
+    expect(body.totals).toEqual({ forwarded: 4, rejected: 1, attachments: 3, attachmentBytes: 300 });
+    expect(body.previousTotals).toEqual({ forwarded: 2, rejected: 5, attachments: 1, attachmentBytes: 10 });
+    expect(body.daily).toEqual([
+      { date: '2026-03-01', forwarded: 0, rejected: 0 },
+      { date: '2026-03-02', forwarded: 3, rejected: 0 },
+      { date: '2026-03-03', forwarded: 0, rejected: 1 },
+    ]);
+    expect(body.rejectedReasons).toEqual([{ reason: 'api_rejected', count: 1 }]);
+    expect(body.topSenders).toEqual([{ senderEmail: 'a@example.com', count: 3 }]);
+  });
+
+  it('should require a session', async () => {
+    const { db } = d1Mock();
+    const response = await send(get('/api/summary'), { ...dashboardEnv, LOG_DB: db } as unknown as Env);
+    expect(response.status).toBe(401);
   });
 });

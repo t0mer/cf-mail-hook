@@ -6,6 +6,7 @@ import {
   sessionCookie,
   verifySessionToken,
 } from "./dashboard-session";
+import { loadSummary } from "./dashboard-summary";
 
 // HTTP side of the worker: a password-protected dashboard over the D1 log and
 // the R2 attachment bucket. It is off unless DASHBOARD_USER and
@@ -312,6 +313,10 @@ export const handleDashboardRequest = async (request: Request, env: DashboardEnv
   }
   if (path === "/api/rejected") {
     return listRejected(env.LOG_DB, url);
+  }
+  if (path === "/api/summary") {
+    const summary = await loadSummary(env.LOG_DB, url);
+    return summary ? json(summary) : json({ error: "from and to must be YYYY-MM-DD, at most 366 days apart" }, 400);
   }
 
   const attachment = /^\/api\/emails\/([^/]+)\/attachments\/(\d{1,3})$/.exec(path);
