@@ -114,4 +114,4 @@ The repository needs two secrets (Settings → Secrets and variables → Actions
 | `TICKET_API_URL` | Optional. Stored on the worker on each deploy. See [Setup](#setup). |
 | `SAVE_ATTACHMENTS` | Optional. Set to `true` to save attachments to R2. Stored on the worker on each deploy. |
 
-If `TICKET_API_URL` or `SAVE_ATTACHMENTS` is not set in the repository, the deploy leaves the value already on the worker unchanged.
+If `TICKET_API_URL` or `SAVE_ATTACHMENTS` is not set in the repository, the deploy leaves the value already on the worker unchanged. If one cannot be stored, for example because a plain-text variable with the same name exists, the deploy logs a warning and continues.
