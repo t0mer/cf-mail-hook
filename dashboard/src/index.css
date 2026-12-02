@@ -1,0 +1,82 @@
+@import "tailwindcss";
+
+/* Dark mode follows the `dark` class on <html>, which the theme provider sets
+   from the system preference or the user's choice. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* shadcn/ui-style design tokens. Values are HSL triplets so Tailwind's color
+   utilities can add opacity. */
+:root {
+  --background: 0 0% 100%;
+  --foreground: 240 10% 10%;
+  --card: 0 0% 100%;
+  --card-foreground: 240 10% 10%;
+  --muted: 240 5% 96%;
+  --muted-foreground: 240 4% 40%;
+  --border: 240 6% 88%;
+  --input: 240 6% 88%;
+  --primary: 221 83% 53%;
+  --primary-foreground: 0 0% 100%;
+  --destructive: 0 72% 51%;
+  --success: 152 60% 36%;
+  --ring: 221 83% 53%;
+  --radius: 0.875rem;
+  color-scheme: light;
+}
+
+.dark {
+  --background: 240 10% 6%;
+  --foreground: 0 0% 98%;
+  --card: 240 8% 10%;
+  --card-foreground: 0 0% 98%;
+  --muted: 240 6% 16%;
+  --muted-foreground: 240 5% 65%;
+  --border: 240 6% 20%;
+  --input: 240 6% 20%;
+  --primary: 217 91% 65%;
+  --primary-foreground: 240 10% 6%;
+  --destructive: 0 72% 62%;
+  --success: 152 55% 50%;
+  --ring: 217 91% 65%;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-destructive: hsl(var(--destructive));
+  --color-success: hsl(var(--success));
+  --color-ring: hsl(var(--ring));
+  --radius-card: var(--radius);
+}
+
+@layer base {
+  html {
+    background: hsl(var(--background));
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
+}
