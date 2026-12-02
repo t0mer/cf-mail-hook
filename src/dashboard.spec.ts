@@ -1,14 +1,25 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeAll } from 'vitest';
 import worker from './index';
+import { createSessionToken, SESSION_COOKIE } from './dashboard-session';
 
-const credentials = (user: string, password: string) => `Basic ${btoa(`${user}:${password}`)}`;
-const AUTH = credentials('admin', 'secret-pass');
-const dashboardEnv = { TICKET_API_URL: 'https://example.com/api', DASHBOARD_USER: 'admin', DASHBOARD_PASSWORD: 'secret-pass' };
+const USER = 'admin';
+const PASSWORD = 'secret-pass';
+const dashboardEnv = { TICKET_API_URL: 'https://example.com/api', DASHBOARD_USER: USER, DASHBOARD_PASSWORD: PASSWORD };
+
+let COOKIE: string;
+beforeAll(async () => {
+  COOKIE = `${SESSION_COOKIE}=${await createSessionToken(USER, PASSWORD)}`;
+});
 
 const get = (path: string, init: RequestInit = {}) => new Request(`https://mail.example.com${path}`, init);
 const send = (request: Request, env: unknown): Promise<Response> =>
   (worker.fetch as unknown as (r: Request, e: unknown) => Promise<Response>)(request, env);
-const authed = (path: string, init: RequestInit = {}) => get(path, { ...init, headers: { Authorization: AUTH } });
+const authed = (path: string, init: RequestInit = {}) => get(path, { ...init, headers: { Cookie: COOKIE } });
+const login = (body: unknown, contentType = 'application/json') =>
+  get('/api/login', { method: 'POST', headers: { 'Content-Type': contentType }, body: typeof body === 'string' ? body : JSON.stringify(body) });
+const assetStub = (body = '<!doctype html>') => ({
+  fetch: vi.fn(async () => new Response(body, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })),
+});
 
 // Records each prepared statement with its bound arguments. `rows` answers
 // `all()` calls, and `first` answers `first()` calls.
@@ -28,44 +39,140 @@ const d1Mock = (options: { rows?: unknown[]; first?: unknown } = {}) => {
   return { db: db as unknown as D1Database, calls };
 };
 
-describe('dashboard', () => {
+describe('dashboard access', () => {
   it('should return 404 for every path when DASHBOARD_PASSWORD is not set', async () => {
     const { db } = d1Mock();
-    const response = await send(get('/'), { ...dashboardEnv, DASHBOARD_PASSWORD: undefined, LOG_DB: db } as unknown as Env);
+    const assets = assetStub();
+    const response = await send(get('/'), { ...dashboardEnv, DASHBOARD_PASSWORD: undefined, LOG_DB: db, ASSETS: assets } as unknown as Env);
     expect(response.status).toBe(404);
+    expect(assets.fetch).not.toHaveBeenCalled();
   });
 
-  it('should ask for credentials without a valid Authorization header', async () => {
+  it('should return 401 JSON for API calls without a session', async () => {
     const { db } = d1Mock();
     const response = await send(get('/api/emails'), { ...dashboardEnv, LOG_DB: db } as unknown as Env);
     expect(response.status).toBe(401);
-    expect(response.headers.get('WWW-Authenticate')).toContain('Basic');
+    expect(response.headers.get('WWW-Authenticate')).toBeNull();
+    expect(await response.json()).toEqual({ error: 'Sign in to continue' });
   });
 
-  it('should reject a wrong password and a wrong user', async () => {
+  it('should reject a forged or tampered session cookie', async () => {
     const { db } = d1Mock();
-    const e = { ...dashboardEnv, LOG_DB: db } as unknown as Env;
-    expect((await send(get('/', { headers: { Authorization: credentials('admin', 'wrong') } }), e)).status).toBe(401);
-    expect((await send(get('/', { headers: { Authorization: credentials('root', 'secret-pass') } }), e)).status).toBe(401);
-    expect((await send(get('/', { headers: { Authorization: 'Bearer secret-pass' } }), e)).status).toBe(401);
+    const token = await createSessionToken(USER, PASSWORD);
+    const [expires, signature] = token.split('.');
+    const tampered = `${expires}.${signature!.slice(0, -2)}AA`;
+    const env = { ...dashboardEnv, LOG_DB: db } as unknown as Env;
+
+    expect((await send(get('/api/session', { headers: { Cookie: `${SESSION_COOKIE}=${tampered}` } }), env)).status).toBe(401);
+    expect((await send(get('/api/session', { headers: { Cookie: `${SESSION_COOKIE}=${expires}.` } }), env)).status).toBe(401);
+    expect((await send(get('/api/session', { headers: { Cookie: `${SESSION_COOKIE}=garbage` } }), env)).status).toBe(401);
   });
 
-  it('should serve the page with a strict Content-Security-Policy and no inline script', async () => {
+  it('should reject an expired session', async () => {
     const { db } = d1Mock();
-    const response = await send(authed('/'), { ...dashboardEnv, LOG_DB: db } as unknown as Env);
+    const twoDaysAgo = Date.now() - 2 * 24 * 60 * 60 * 1000;
+    const expired = await createSessionToken(USER, PASSWORD, twoDaysAgo);
+    const response = await send(get('/api/session', { headers: { Cookie: `${SESSION_COOKIE}=${expired}` } }), { ...dashboardEnv, LOG_DB: db } as unknown as Env);
+    expect(response.status).toBe(401);
+  });
+
+  it('should invalidate sessions when the password changes', async () => {
+    const { db } = d1Mock();
+    const env = { ...dashboardEnv, DASHBOARD_PASSWORD: 'new-password', LOG_DB: db } as unknown as Env;
+    const response = await send(get('/api/session', { headers: { Cookie: COOKIE } }), env);
+    expect(response.status).toBe(401);
+  });
+});
+
+describe('login and logout', () => {
+  it('should refuse a login with the wrong password or user, with the same message', async () => {
+    const { db } = d1Mock();
+    const env = { ...dashboardEnv, LOG_DB: db } as unknown as Env;
+
+    const wrongPassword = await send(login({ username: USER, password: 'wrong' }), env);
+    const wrongUser = await send(login({ username: 'root', password: PASSWORD }), env);
+    expect(wrongPassword.status).toBe(401);
+    expect(wrongUser.status).toBe(401);
+    expect(await wrongPassword.json()).toEqual(await wrongUser.json());
+    expect(wrongPassword.headers.get('Set-Cookie')).toBeNull();
+  });
+
+  it('should issue an HttpOnly, Secure, SameSite=Strict session cookie on a good login', async () => {
+    const { db } = d1Mock();
+    const env = { ...dashboardEnv, LOG_DB: db } as unknown as Env;
+    const response = await send(login({ username: USER, password: PASSWORD }), env);
+
     expect(response.status).toBe(200);
-    expect(response.headers.get('Content-Security-Policy')).toContain("script-src 'self'");
-    const html = await response.text();
-    expect(html).toContain('<script src="/app.js"></script>');
-    expect(html).not.toMatch(/<script>(?!\s*<\/script>)/);
+    expect(await response.json()).toEqual({ user: USER });
+    const cookie = response.headers.get('Set-Cookie')!;
+    expect(cookie).toMatch(new RegExp(`^${SESSION_COOKIE}=[^;]+;`));
+    expect(cookie).toContain('HttpOnly');
+    expect(cookie).toContain('Secure');
+    expect(cookie).toContain('SameSite=Strict');
+    expect(cookie).toContain('Path=/');
+
+    const value = cookie.slice(`${SESSION_COOKIE}=`.length, cookie.indexOf(';'));
+    const session = await send(get('/api/session', { headers: { Cookie: `${SESSION_COOKIE}=${value}` } }), env);
+    expect(session.status).toBe(200);
   });
 
-  it('should reject methods other than GET and HEAD', async () => {
+  it('should require a JSON body, a size limit and well-formed fields', async () => {
+    const { db } = d1Mock();
+    const env = { ...dashboardEnv, LOG_DB: db } as unknown as Env;
+
+    expect((await send(login({ username: USER, password: PASSWORD }, 'text/plain'), env)).status).toBe(415);
+    expect((await send(login('{not json'), env)).status).toBe(400);
+    expect((await send(login({ username: USER }), env)).status).toBe(400);
+    expect((await send(login({ username: USER, password: 42 }), env)).status).toBe(400);
+    expect((await send(login('null'), env)).status).toBe(400);
+    expect((await send(login({ username: 'x', password: 'y'.repeat(2000) }), env)).status).toBe(413);
+  });
+
+  it('should only accept POST on the login and logout endpoints', async () => {
+    const { db } = d1Mock();
+    const env = { ...dashboardEnv, LOG_DB: db } as unknown as Env;
+    expect((await send(get('/api/login'), env)).status).toBe(405);
+    expect((await send(get('/api/logout'), env)).status).toBe(405);
+  });
+
+  it('should clear the session cookie on logout', async () => {
+    const { db } = d1Mock();
+    const response = await send(get('/api/logout', { method: 'POST' }), { ...dashboardEnv, LOG_DB: db } as unknown as Env);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Set-Cookie')).toContain('Max-Age=0');
+  });
+});
+
+describe('app shell', () => {
+  it('should serve the React build from the assets binding with a strict Content-Security-Policy', async () => {
+    const assets = assetStub('<div id="root"></div>');
+    const response = await send(get('/'), { ...dashboardEnv, ASSETS: assets } as unknown as Env);
+
+    expect(assets.fetch).toHaveBeenCalledTimes(1);
+    expect(response.status).toBe(200);
+    const csp = response.headers.get('Content-Security-Policy')!;
+    expect(csp).toContain("script-src 'self'");
+    expect(csp).not.toContain("script-src 'self' 'unsafe-inline'");
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(await response.text()).toBe('<div id="root"></div>');
+  });
+
+  it('should not serve the app shell to other methods', async () => {
+    const assets = assetStub();
+    const response = await send(get('/', { method: 'POST' }), { ...dashboardEnv, ASSETS: assets } as unknown as Env);
+    expect(response.status).toBe(405);
+    expect(assets.fetch).not.toHaveBeenCalled();
+  });
+
+  it('should reject methods other than GET and HEAD on the data API', async () => {
     const { db } = d1Mock();
     const response = await send(authed('/api/emails', { method: 'POST' }), { ...dashboardEnv, LOG_DB: db } as unknown as Env);
     expect(response.status).toBe(405);
   });
+});
 
+describe('dashboard data', () => {
   it('should match the search text literally, escaping LIKE wildcards', async () => {
     const { db, calls } = d1Mock();
     await send(authed('/api/emails?q=50%25_off'), { ...dashboardEnv, LOG_DB: db } as unknown as Env);
@@ -95,9 +202,7 @@ describe('dashboard', () => {
 
   it('should return emails with their attachments and whether each is downloadable', async () => {
     const id = '11111111-2222-3333-4444-555555555555';
-    const { db } = d1Mock({
-      rows: [],
-    });
+    const { db } = d1Mock();
     // Separate answers for the two queries: emails first, then attachments.
     const answers = [
       [{ id, received_date: '2026-01-02', received_time: '10:00:00', sender_name: 'John', sender_email: 'john@example.com', subject: 'Hi', message_id: '<m@x>' }],

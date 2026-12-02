@@ -1,11 +1,21 @@
-import { DASHBOARD_APP_JS, DASHBOARD_HTML } from "./dashboard-ui";
+import {
+  SESSION_SECONDS,
+  createSessionToken,
+  readSessionToken,
+  sameSecret,
+  sessionCookie,
+  verifySessionToken,
+} from "./dashboard-session";
 
 // HTTP side of the worker: a password-protected dashboard over the D1 log and
 // the R2 attachment bucket. It is off unless DASHBOARD_USER and
-// DASHBOARD_PASSWORD are both set; then every request gets a 404.
+// DASHBOARD_PASSWORD are both set; then every request gets a 404. The React app
+// is served from the ASSETS binding. Its data comes from /api/* and needs a
+// session, which is created by signing in at /api/login.
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 100;
+const MAX_LOGIN_BYTES = 1024;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -15,6 +25,11 @@ const SECURITY_HEADERS: Record<string, string> = {
   "X-Frame-Options": "DENY",
 };
 
+// The app loads its own script and style files from the same origin. Inline
+// scripts are not allowed. Inline styles are, because the charts set them.
+const APP_CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
 const text = (body: string, contentType: string, status = 200): Response =>
   new Response(body, {
     status,
@@ -23,41 +38,67 @@ const text = (body: string, contentType: string, status = 200): Response =>
 
 const json = (body: unknown, status = 200): Response => text(JSON.stringify(body), "application/json", status);
 
-const unauthorized = (): Response =>
-  new Response("Unauthorized", {
-    status: 401,
-    headers: { ...SECURITY_HEADERS, "WWW-Authenticate": 'Basic realm="mailhook", charset="UTF-8"' },
-  });
-
-const constantTimeEqual = (a: string, b: string): boolean => {
-  const left = new TextEncoder().encode(a);
-  const right = new TextEncoder().encode(b);
-  if (left.length !== right.length) return false;
-  let diff = 0;
-  for (let i = 0; i < left.length; i++) diff |= left[i]! ^ right[i]!;
-  return diff === 0;
-};
-
-const isAuthorized = (request: Request, env: DashboardEnv): boolean => {
-  const header = request.headers.get("Authorization") ?? "";
-  if (!header.startsWith("Basic ")) return false;
-  let decoded: string;
-  try {
-    decoded = atob(header.slice("Basic ".length));
-  } catch {
-    return false;
+const withHeaders = (response: Response, extra: Record<string, string>): Response => {
+  for (const [name, value] of Object.entries(extra)) {
+    response.headers.set(name, value);
   }
-  const separator = decoded.indexOf(":");
-  if (separator < 0) return false;
-  const user = decoded.slice(0, separator);
-  const password = decoded.slice(separator + 1);
-  // Compare both fields even if the first one fails, so timing does not reveal which.
-  const userOk = constantTimeEqual(user, env.DASHBOARD_USER!);
-  const passwordOk = constantTimeEqual(password, env.DASHBOARD_PASSWORD!);
-  return userOk && passwordOk;
+  return response;
 };
 
-type DashboardEnv = Pick<Env, "LOG_DB" | "ATTACHMENTS_BUCKET" | "DASHBOARD_USER" | "DASHBOARD_PASSWORD">;
+const notFound = (): Response => json({ error: "not found" }, 404);
+
+const isSignedIn = async (request: Request, env: DashboardEnv): Promise<boolean> => {
+  const token = readSessionToken(request);
+  return token !== null && verifySessionToken(token, env.DASHBOARD_USER!, env.DASHBOARD_PASSWORD!);
+};
+
+const login = async (request: Request, env: DashboardEnv): Promise<Response> => {
+  if (!request.headers.get("Content-Type")?.toLowerCase().startsWith("application/json")) {
+    return json({ error: "Send the credentials as JSON" }, 415);
+  }
+  const body = await request.text();
+  if (body.length > MAX_LOGIN_BYTES) {
+    return json({ error: "Request too large" }, 413);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return json({ error: "Invalid request" }, 400);
+  }
+  const fields = (parsed ?? {}) as { username?: unknown; password?: unknown };
+  if (typeof fields.username !== "string" || typeof fields.password !== "string") {
+    return json({ error: "Invalid request" }, 400);
+  }
+
+  // Both checks run even when the first one fails, so timing does not reveal which field was wrong.
+  const userOk = await sameSecret(fields.username, env.DASHBOARD_USER!);
+  const passwordOk = await sameSecret(fields.password, env.DASHBOARD_PASSWORD!);
+  if (!(userOk && passwordOk)) {
+    return json({ error: "Invalid username or password" }, 401);
+  }
+
+  const token = await createSessionToken(env.DASHBOARD_USER!, env.DASHBOARD_PASSWORD!);
+  return withHeaders(json({ user: env.DASHBOARD_USER }), { "Set-Cookie": sessionCookie(token, SESSION_SECONDS) });
+};
+
+const logout = (): Response => withHeaders(json({ ok: true }), { "Set-Cookie": sessionCookie("", 0) });
+
+// Serves one file of the React build. The worker adds its security headers on top.
+const serveApp = async (request: Request, env: DashboardEnv): Promise<Response> => {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
+  }
+  if (!env.ASSETS) {
+    return notFound();
+  }
+  const asset = await env.ASSETS.fetch(request);
+  const headers = new Headers(asset.headers);
+  for (const [name, value] of Object.entries({ ...SECURITY_HEADERS, "Content-Security-Policy": APP_CSP })) {
+    headers.set(name, value);
+  }
+  return new Response(asset.body, { status: asset.status, headers });
+};
 
 // Escape LIKE wildcards so the search text is matched literally.
 const likePattern = (value: string): string => `%${value.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
@@ -231,27 +272,35 @@ const downloadAttachment = async (env: DashboardEnv, emailId: string, position: 
   });
 };
 
-const pageHeaders = { "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'" };
+
+type DashboardEnv = Pick<Env, "LOG_DB" | "ATTACHMENTS_BUCKET" | "ASSETS" | "DASHBOARD_USER" | "DASHBOARD_PASSWORD">;
 
 export const handleDashboardRequest = async (request: Request, env: DashboardEnv): Promise<Response> => {
   if (!env.DASHBOARD_USER || !env.DASHBOARD_PASSWORD) {
-    return new Response("Not found", { status: 404 });
-  }
-  if (request.method !== "GET" && request.method !== "HEAD") {
-    return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
-  }
-  if (!isAuthorized(request, env)) {
-    return unauthorized();
+    return notFound();
   }
 
   const url = new URL(request.url);
   const path = url.pathname;
-
-  if (path === "/" || path === "/index.html") {
-    return withHeaders(text(DASHBOARD_HTML, "text/html; charset=utf-8"), pageHeaders);
+  if (!path.startsWith("/api/")) {
+    return serveApp(request, env);
   }
-  if (path === "/app.js") {
-    return withHeaders(text(DASHBOARD_APP_JS, "application/javascript; charset=utf-8"), pageHeaders);
+
+  if (path === "/api/login" || path === "/api/logout") {
+    if (request.method !== "POST") {
+      return new Response("Method not allowed", { status: 405, headers: { Allow: "POST" } });
+    }
+    return path === "/api/login" ? login(request, env) : logout();
+  }
+
+  if (!(await isSignedIn(request, env))) {
+    return json({ error: "Sign in to continue" }, 401);
+  }
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
+  }
+  if (path === "/api/session") {
+    return json({ user: env.DASHBOARD_USER });
   }
 
   if (!env.LOG_DB) {
@@ -269,17 +318,10 @@ export const handleDashboardRequest = async (request: Request, env: DashboardEnv
   if (attachment) {
     const [, emailId, position] = attachment;
     if (!UUID_PATTERN.test(emailId!)) {
-      return json({ error: "not found" }, 404);
+      return notFound();
     }
     return downloadAttachment(env, emailId!, Number(position));
   }
 
-  return json({ error: "not found" }, 404);
-};
-
-const withHeaders = (response: Response, extra: Record<string, string>): Response => {
-  for (const [name, value] of Object.entries(extra)) {
-    response.headers.set(name, value);
-  }
-  return response;
+  return notFound();
 };
