@@ -90,7 +90,7 @@ Each attachment is stored at `<sha256 of the raw message>/<index>-<filename>` wi
 
 ### Dashboard
 
-The worker also serves a dashboard at its URL. It lists forwarded and rejected emails from the D1 log, searches by sender, subject and date, and downloads saved attachments.
+The worker also serves a dashboard at its URL. It has an overview with totals, trends and charts, a list of forwarded emails, a list of rejected emails, and downloads for saved attachments. The app is built with React, Tailwind CSS and Recharts from `dashboard/`, and it is served from the worker's static assets.
 
 The dashboard is off until both of these secrets are set on the worker:
 
@@ -99,20 +99,46 @@ The dashboard is off until both of these secrets are set on the worker:
 
 Set them with `npx wrangler secret put DASHBOARD_USER` and `npx wrangler secret put DASHBOARD_PASSWORD`, or in the dashboard. The deploy workflow does not set them. While they are unset, every request to the worker's URL returns `404`.
 
-Requests need HTTP Basic auth with those credentials. The browser asks for them once per session.
+Signing in is done on the login page, which posts the credentials to `/api/login`. A successful sign-in sets an `HttpOnly`, `Secure`, `SameSite=Strict` session cookie that lasts 12 hours. Sign-out clears it. Changing `DASHBOARD_PASSWORD` ends every existing session.
 
-Endpoints (all need the credentials):
+Screenshots (light and dark themes, desktop and phone widths):
+
+| Overview (light) | Overview (dark) |
+|---|---|
+| ![Overview in light theme](assets/screenshots/overview-light.png) | ![Overview in dark theme](assets/screenshots/overview-dark.png) |
+
+| Sign in | Forwarded on a phone |
+|---|---|
+| ![Sign-in page](assets/screenshots/login.png) | ![Forwarded emails on a phone](assets/screenshots/mobile-forwarded.png) |
+
+Endpoints (all but the first two need a session cookie):
 
 | Method and path | Purpose |
 |---|---|
-| `GET /` | The dashboard page. |
+| `GET /` and the app's files | The dashboard. Signing in is needed for the data, not for the page. |
+| `POST /api/login` | Body `{"username": "...", "password": "..."}` as JSON. Sets the session cookie. |
+| `POST /api/logout` | Clears the session cookie. |
+| `GET /api/session` | Returns `{"user": "..."}` when signed in, `401` otherwise. |
+| `GET /api/summary` | Totals, the same totals for the previous period, a daily series, rejection reasons and top senders. Query: `from`, `to` (`YYYY-MM-DD`, UTC, inclusive; default: the last 30 days, at most 366 days). |
 | `GET /api/emails` | Forwarded emails with their attachments. Query: `q`, `from`, `to`, `limit` (max 100), `offset`. |
 | `GET /api/rejected` | Rejected emails. Query: `q`, `from`, `to`, `reason`, `limit`, `offset`. |
 | `GET /api/emails/{id}/attachments/{position}` | Downloads a saved attachment as `application/octet-stream` with `Content-Disposition: attachment`. |
 
+The overview compares each total with the period of the same length just before the selected range. For rejected mail, a rise is shown in red.
+
 Dates are `YYYY-MM-DD` and match the UTC date in the log. Attachments are always sent as downloads, never rendered in the browser.
 
-Anyone who can open the URL and sign in can read every logged email and attachment. Put the dashboard behind Cloudflare Access if the workers.dev URL is reachable from outside your organisation.
+Anyone who can open the URL and sign in can read every logged email and attachment. The sign-in form has no rate limit of its own, so use a strong password, and put the dashboard behind Cloudflare Access if the workers.dev URL is reachable from outside your organisation.
+
+#### Working on the dashboard app
+
+```sh
+npm run build:dashboard                 # installs and builds dashboard/dist, which the worker serves
+cd dashboard && npm run dev             # Vite dev server on port 5173; proxies /api to wrangler dev on 8787
+cd dashboard && npm test                # component and helper tests
+```
+
+`npm run deploy` builds the dashboard first (through the `predeploy` script). `wrangler deploy` on its own needs `dashboard/dist` to exist, because the assets directory is part of the worker's configuration.
 
 ## Testing
 
@@ -132,7 +158,7 @@ npm run deploy
 
 ### GitHub Actions
 
-The workflow in `.github/workflows/deploy.yml` runs the typecheck and tests on every push and pull request. On a push to `main` it also deploys the worker. It can also be started by hand:
+The workflow in `.github/workflows/deploy.yml` runs the typecheck, the tests and a build of the dashboard on every push and pull request. On a push to `main` it also deploys the worker. It can also be started by hand:
 
 - **Actions tab:** open **Test and deploy**, choose **Run workflow**, and select `main`.
 - **Command line:** `gh workflow run deploy.yml --ref main`
