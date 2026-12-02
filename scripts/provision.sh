@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Creates the R2 bucket and D1 database the worker uses, if they do not exist,
 # applies the SQL files in migrations/, and writes .wrangler/deploy.json: a copy
-# of wrangler.jsonc with the LOG_DB and ATTACHMENTS_BUCKET bindings added. The
-# deploy step deploys that copy.
+# of wrangler.jsonc with the LOG_DB and ATTACHMENTS_BUCKET bindings added and
+# the dashboard assets directory made absolute. The deploy step deploys that
+# copy. dashboard/dist must be built before this runs.
 #
 # Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the environment.
 set -euo pipefail
@@ -50,10 +51,12 @@ mkdir -p "$OUT_DIR"
 jq --arg main "$PWD/src/index.ts" \
    --arg db "$DB_NAME" \
    --arg id "$DB_ID" \
-   --arg bucket "$BUCKET_NAME" '
+   --arg bucket "$BUCKET_NAME" \
+   --arg assets "$PWD/dashboard/dist" '
   .main = $main
   | .d1_databases = [{ binding: "LOG_DB", database_name: $db, database_id: $id }]
   | .r2_buckets = [{ binding: "ATTACHMENTS_BUCKET", bucket_name: $bucket }]
+  | .assets.directory = $assets
 ' wrangler.jsonc > "$OUT"
 
 echo "Wrote $OUT"

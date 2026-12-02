@@ -36,6 +36,11 @@ jobs:
       - name: Run tests
         run: npm test
 
+      - name: Build and test the dashboard
+        run: |
+          npm run build:dashboard
+          npm --prefix dashboard test
+
       - name: Check that the worker bundles
         run: npx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/bundle"
 
@@ -69,8 +74,12 @@ jobs:
             exit 1
           fi
 
+      # The worker serves the dashboard from dashboard/dist, so build it first.
+      - name: Build the dashboard
+        run: npm run build:dashboard
+
       # Creates the R2 bucket and D1 database if missing, applies the D1 schema,
-      # and writes .wrangler/deploy.json with their bindings added.
+      # and writes .wrangler/deploy.json with their bindings and the assets added.
       - name: Create R2 bucket and D1 database
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

@@ -1,5 +1,7 @@
 {
   "scripts": {
+    "build:dashboard": "npm --prefix dashboard ci && npm --prefix dashboard run build",
+    "predeploy": "npm run build:dashboard",
     "deploy": "wrangler deploy",
     "test": "vitest run"
   },
