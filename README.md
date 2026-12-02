@@ -30,7 +30,7 @@ The worker reads its configuration from its environment. Set these in the Cloudf
 | `TRUSTED_AUTHSERV_ID` | Recommended | The authserv-id of the receiving mail server, as it appears at the start of its `Authentication-Results` header. Comments and a version number after it are ignored. When set, mail is forwarded only if that server reports a DMARC pass for the sender's domain; otherwise it is rejected. When unset, sender DMARC is not checked and a warning is logged. The worker does not know Cloudflare's authserv-id, so confirm it on a test message before relying on this check. |
 | `SAVE_ATTACHMENTS` | No | Set to `true` to save each attachment to an R2 bucket before forwarding the mail. Any other value, or no value, turns this off. Attachments are still included in the API request. |
 | `ATTACHMENTS_BUCKET` | If `SAVE_ATTACHMENTS` is `true` | R2 binding to the bucket `mailhook-attachments`. The GitHub Actions deploy creates the bucket and the binding. |
-| `LOG_DB` | No | D1 binding for the email log. When it is set, each forwarded email is recorded with its date, time, sender, subject, message ID and attachments. Rejected mail is not logged. The GitHub Actions deploy creates the database `email-log` and the binding. See [Logging to D1](#logging-to-d1). |
+| `LOG_DB` | No | D1 binding for the email log. When it is set, each forwarded email is recorded with its date, time, sender, subject, message ID and attachments. Rejected mail is logged to `rejected_emails`. The GitHub Actions deploy creates the database `email-log` and the binding. See [Logging to D1](#logging-to-d1). |
 
 ### Authenticating to the ticket API
 
@@ -42,7 +42,7 @@ If `TICKET_API_URL` is missing, the worker rejects every email instead of sendin
 
 ### Logging to D1
 
-When the `LOG_DB` binding is present, each forwarded email is recorded with its date, time, sender, subject, message ID and attachment list. Mail that is rejected is not logged. A failed D1 write is logged and does not affect the sender.
+When the `LOG_DB` binding is present, each forwarded email is recorded with its date, time, sender, subject, message ID and attachment list, and each rejected email is recorded with the reason it was rejected. A failed D1 write is logged and does not affect the sender.
 
 The GitHub Actions deploy creates the database `email-log` if it does not exist, applies each SQL file in `migrations/`, and binds it as `LOG_DB`. The database ID is looked up at deploy time and is not stored in the repository.
 
@@ -57,6 +57,16 @@ Tables:
 
 - `emails` has `id`, `received_date` (`YYYY-MM-DD`), `received_time` (`HH:MM:SS`), `sender_name`, `sender_email`, `subject`, and `message_id`.
 - `email_attachments` has `email_id`, `position`, `filename`, `mime_type`, `size_bytes`, and `stored_key` (the R2 key, or `NULL` when `SAVE_ATTACHMENTS` is off).
+- `rejected_emails` has `id`, `received_date`, `received_time`, `sender_email`, `subject`, `message_id`, `reason`, and `api_status`. The sender and subject are `NULL` when they could not be read, for example for a message that is too large. `api_status` is set only when the ticket API refused the mail. `reason` is one of:
+  - `config_missing`: `TICKET_API_URL` is not set.
+  - `too_large`: the message is over 10 MiB.
+  - `sender_not_verified`: `TRUSTED_AUTHSERV_ID` is set and the sender's DMARC pass was not found.
+  - `no_from`: the message has no usable `From` address.
+  - `bucket_missing`: `SAVE_ATTACHMENTS` is `true` but the R2 binding is missing.
+  - `api_rejected`: the ticket API returned an error. `api_status` holds its HTTP status.
+  - `processing_error`: parsing, saving attachments or contacting the API failed.
+
+The body of a rejected email is never stored.
 
 Dates and times are UTC.
 
