@@ -88,6 +88,32 @@ Each attachment is stored at `<sha256 of the raw message>/<index>-<filename>` wi
 - Requests to the ticket API time out after 10 seconds. Network errors, `429` and `5xx` responses are retried twice, after 500 ms and 1.5 s. Other `4xx` responses are not retried. If the API still fails, the mail is rejected.
 - When the ticket API returns an error, the log records the HTTP status only, never the response body.
 
+### Dashboard
+
+The worker also serves a dashboard at its URL. It lists forwarded and rejected emails from the D1 log, searches by sender, subject and date, and downloads saved attachments.
+
+The dashboard is off until both of these secrets are set on the worker:
+
+- `DASHBOARD_USER`
+- `DASHBOARD_PASSWORD`
+
+Set them with `npx wrangler secret put DASHBOARD_USER` and `npx wrangler secret put DASHBOARD_PASSWORD`, or in the dashboard. The deploy workflow does not set them. While they are unset, every request to the worker's URL returns `404`.
+
+Requests need HTTP Basic auth with those credentials. The browser asks for them once per session.
+
+Endpoints (all need the credentials):
+
+| Method and path | Purpose |
+|---|---|
+| `GET /` | The dashboard page. |
+| `GET /api/emails` | Forwarded emails with their attachments. Query: `q`, `from`, `to`, `limit` (max 100), `offset`. |
+| `GET /api/rejected` | Rejected emails. Query: `q`, `from`, `to`, `reason`, `limit`, `offset`. |
+| `GET /api/emails/{id}/attachments/{position}` | Downloads a saved attachment as `application/octet-stream` with `Content-Disposition: attachment`. |
+
+Dates are `YYYY-MM-DD` and match the UTC date in the log. Attachments are always sent as downloads, never rendered in the browser.
+
+Anyone who can open the URL and sign in can read every logged email and attachment. Put the dashboard behind Cloudflare Access if the workers.dev URL is reachable from outside your organisation.
+
 ## Testing
 
 Run the tests using Vitest:
