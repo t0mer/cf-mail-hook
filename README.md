@@ -111,3 +111,7 @@ The repository needs two secrets (Settings → Secrets and variables → Actions
 |---|---|
 | `CLOUDFLARE_API_TOKEN` | API token for the account with **Workers Scripts: Edit**, **Workers R2 Storage: Edit** and **D1: Edit** permissions. |
 | `CLOUDFLARE_ACCOUNT_ID` | The account ID shown in the Cloudflare dashboard. |
+| `TICKET_API_URL` | Optional. Stored on the worker on each deploy. See [Setup](#setup). |
+| `SAVE_ATTACHMENTS` | Optional. Set to `true` to save attachments to R2. Stored on the worker on each deploy. |
+
+If `TICKET_API_URL` or `SAVE_ATTACHMENTS` is not set in the repository, the deploy leaves the value already on the worker unchanged.

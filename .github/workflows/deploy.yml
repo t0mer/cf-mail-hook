@@ -79,6 +79,17 @@ jobs:
 
       # Runtime variables and secrets are set in the Cloudflare dashboard (or
       # with `wrangler secret put`) and are kept across deploys.
+      # Repository secrets SAVE_ATTACHMENTS and TICKET_API_URL are stored on the
+      # worker. Values set in the dashboard are replaced when the repository
+      # secret is set, and kept when it is not.
+      - name: Set worker secrets from repository secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SAVE_ATTACHMENTS: ${{ secrets.SAVE_ATTACHMENTS }}
+          TICKET_API_URL: ${{ secrets.TICKET_API_URL }}
+        run: bash scripts/set-secrets.sh
+
       - name: Deploy worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
