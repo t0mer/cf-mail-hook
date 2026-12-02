@@ -128,7 +128,7 @@ The overview compares each total with the period of the same length just before 
 
 Dates are `YYYY-MM-DD` and match the UTC date in the log. Attachments are always sent as downloads, never rendered in the browser.
 
-Anyone who can open the URL and sign in can read every logged email and attachment. The sign-in form has no rate limit of its own, so use a strong password, and put the dashboard behind Cloudflare Access if the workers.dev URL is reachable from outside your organisation.
+Anyone who can open the URL and sign in can read every logged email and attachment. The sign-in form has no rate limit of its own, so use a strong password. To add one, attach a custom domain to the worker and create a rate limiting rule for `POST /api/login` in that domain's Security settings. Rate limiting rules do not apply to `workers.dev` URLs. Also consider Cloudflare Access if the dashboard is reachable from outside your organisation.
 
 #### Working on the dashboard app
 
@@ -142,11 +142,30 @@ cd dashboard && npm test                # component and helper tests
 
 ## Testing
 
-Run the tests using Vitest:
+The worker's tests use Vitest and cover the email handler, the D1 log, the dashboard API and its sign-in:
 
 ```sh
 npm run test
 ```
+
+The dashboard app has its own tests (sign-in form, formatting helpers):
+
+```sh
+cd dashboard && npm test
+```
+
+Type checks: `npx tsc --noEmit` for the worker and `cd dashboard && npm run typecheck` for the app.
+
+### Project layout
+
+| Path | Contents |
+|---|---|
+| `src/index.ts` | Email handler and the HTTP entry point for the dashboard. |
+| `src/dashboard.ts`, `src/dashboard-session.ts`, `src/dashboard-summary.ts` | Dashboard API, sign-in sessions and the overview summary. |
+| `dashboard/` | React app: sign-in page, overview, Forwarded and Rejected lists. Built to `dashboard/dist`. |
+| `migrations/` | D1 schema, applied on each deploy. |
+| `scripts/` | Deploy helpers: create the bucket and database, and set worker secrets. |
+| `assets/screenshots/` | Screenshots used in this README. |
 
 ## Deployment
 
@@ -156,9 +175,11 @@ Deploy the Cloudflare Worker using Wrangler:
 npm run deploy
 ```
 
+`npm run deploy` builds the dashboard first, so `dashboard/dist` must exist for `wrangler deploy` to upload it. Run `npm run build:dashboard` on its own to build the app without deploying.
+
 ### GitHub Actions
 
-The workflow in `.github/workflows/deploy.yml` runs the typecheck, the tests and a build of the dashboard on every push and pull request. On a push to `main` it also deploys the worker. It can also be started by hand:
+The workflow in `.github/workflows/deploy.yml` runs the typecheck, the worker tests, the dashboard build and its tests on every push and pull request. On a push to `main` it also deploys the worker. It can also be started by hand:
 
 - **Actions tab:** open **Test and deploy**, choose **Run workflow**, and select `main`.
 - **Command line:** `gh workflow run deploy.yml --ref main`
