@@ -94,10 +94,12 @@ The worker also serves a dashboard at its URL. It has an overview with totals, t
 
 The dashboard is off until both of these secrets are set on the worker:
 
-- `DASHBOARD_USER`
-- `DASHBOARD_PASSWORD`
+| Secret | Value |
+|---|---|
+| `DASHBOARD_USER` | The username to sign in with. The secret is named `DASHBOARD_USER`, not `DASHBOARD_USERNAME`. |
+| `DASHBOARD_PASSWORD` | The password to sign in with. Use a long, unique password. |
 
-Set them with `npx wrangler secret put DASHBOARD_USER` and `npx wrangler secret put DASHBOARD_PASSWORD`, or in the dashboard. The deploy workflow does not set them. While they are unset, every request to the worker's URL returns `404`.
+Set them from the command line with `npx wrangler secret put DASHBOARD_USER` and `npx wrangler secret put DASHBOARD_PASSWORD`, or in the Cloudflare dashboard under Workers & Pages → your worker → Settings → Variables and Secrets. The deploy workflow does not set them, and a deploy keeps the values already stored. While they are unset, every request to the worker's URL returns `404`.
 
 Signing in is done on the login page, which posts the credentials to `/api/login`. A successful sign-in sets an `HttpOnly`, `Secure`, `SameSite=Strict` session cookie that lasts 12 hours. Sign-out clears it. Changing `DASHBOARD_PASSWORD` ends every existing session.
 
@@ -128,7 +130,35 @@ The overview compares each total with the period of the same length just before 
 
 Dates are `YYYY-MM-DD` and match the UTC date in the log. Attachments are always sent as downloads, never rendered in the browser.
 
-Anyone who can open the URL and sign in can read every logged email and attachment. The sign-in form has no rate limit of its own, so use a strong password. To add one, attach a custom domain to the worker and create a rate limiting rule for `POST /api/login` in that domain's Security settings. Rate limiting rules do not apply to `workers.dev` URLs. Also consider Cloudflare Access if the dashboard is reachable from outside your organisation.
+Anyone who can open the URL and sign in can read every logged email and attachment. The sign-in form has no rate limit of its own, so use a strong password and add the rate limiting rule below. Also consider Cloudflare Access if the dashboard is reachable from outside your organisation.
+
+#### Rate limiting the sign-in
+
+Cloudflare rate limiting rules apply only to a zone, which is a domain on your Cloudflare account. The `workers.dev` URL is not a zone, so attach a custom domain to the worker first:
+
+1. Make sure the domain's DNS is managed by Cloudflare.
+2. Open Workers & Pages → your worker → Settings → Domains & Routes → Add → Custom domain. Enter a host such as `mail.example.com` and save.
+3. Open the domain in Cloudflare and go to Security → WAF → Rate limiting rules. Depending on the dashboard version, this may appear as Security → Security rules. Choose Create rule.
+
+Use these values. Replace `mail.example.com` with your host.
+
+| Setting | Value |
+|---|---|
+| Rule name | `Dashboard sign-in` |
+| Expression (custom filter) | `(http.host eq "mail.example.com" and http.request.method eq "POST" and http.request.uri.path eq "/api/login")` |
+| Counting characteristics | IP address |
+| Period | 1 minute |
+| Requests | 5 |
+| Action | Block |
+| Duration | 10 minutes |
+
+If the dashboard asks for the raw expression, use:
+
+```
+(http.host eq "mail.example.com" and http.request.method eq "POST" and http.request.uri.path eq "/api/login")
+```
+
+Save and deploy the rule. To test it, submit the sign-in form with a wrong password six times within a minute; the sixth attempt should be blocked. The free plan allows only a limited number of rate limiting rules, and the period and threshold options depend on your plan.
 
 #### Working on the dashboard app
 
