@@ -115,6 +115,51 @@ const logEmail = async (db: D1Database, entry: EmailLogEntry): Promise<void> => 
   }
 };
 
+// Why a message was rejected. Fixed codes only, so no mail content is stored.
+type RejectReason =
+  | "config_missing"
+  | "too_large"
+  | "sender_not_verified"
+  | "no_from"
+  | "bucket_missing"
+  | "api_rejected"
+  | "processing_error";
+
+type RejectionLogEntry = {
+  receivedAt: Date;
+  senderEmail: string | null;
+  subject: string | null;
+  messageId: string | null;
+  reason: RejectReason;
+  apiStatus: number | null;
+};
+
+// Record a rejected email in D1. Best-effort, like logEmail: a failure is logged
+// and never changes the outcome for the sender. Times are UTC.
+const logRejection = async (db: D1Database, entry: RejectionLogEntry): Promise<void> => {
+  const iso = entry.receivedAt.toISOString();
+  try {
+    await db.batch([
+      db
+        .prepare(
+          "INSERT INTO rejected_emails (id, received_date, received_time, sender_email, subject, message_id, reason, api_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(
+          crypto.randomUUID(),
+          iso.slice(0, 10),
+          iso.slice(11, 19),
+          entry.senderEmail,
+          entry.subject,
+          entry.messageId,
+          entry.reason,
+          entry.apiStatus,
+        ),
+    ]);
+  } catch (error) {
+    console.error("Failed to log rejected email to D1:", error);
+  }
+};
+
 // Waits before each retry of a transient failure; total attempts = length + 1.
 const RETRY_DELAYS_MS = [500, 1500];
 
@@ -215,15 +260,36 @@ const parseExtraHeaders = (raw?: string): Record<string, string> => {
 
 export default {
   async email(message, env, ctx) {
+    const receivedAt = new Date();
+
+    // Reject the message and record it in D1 when LOG_DB is bound. The sender
+    // is the envelope sender unless the parsed From address is known.
+    const rejectEmail = async (
+      reason: RejectReason,
+      details: { reply?: string; senderEmail?: string; subject?: string | null; messageId?: string | null; apiStatus?: number } = {},
+    ): Promise<void> => {
+      message.setReject(details.reply ?? "Failed to process email.");
+      if (env.LOG_DB) {
+        await logRejection(env.LOG_DB, {
+          receivedAt,
+          senderEmail: details.senderEmail ?? message.from ?? null,
+          subject: details.subject ?? null,
+          messageId: details.messageId ?? null,
+          reason,
+          apiStatus: details.apiStatus ?? null,
+        });
+      }
+    };
+
     if (!env.TICKET_API_URL) {
       console.error("TICKET_API_URL is not configured; rejecting email.");
-      message.setReject("Failed to process email.");
+      await rejectEmail("config_missing");
       return;
     }
 
     if (message.rawSize > MAX_MESSAGE_BYTES) {
       console.error(`Rejecting email of ${message.rawSize} bytes; limit is ${MAX_MESSAGE_BYTES}.`);
-      message.setReject("Message is too large.");
+      await rejectEmail("too_large", { reply: "Message is too large." });
       return;
     }
 
@@ -232,7 +298,6 @@ export default {
 
     try {
       // Read the message once so it can be parsed and, if needed, hashed.
-      const receivedAt = new Date();
       const raw = await new Response(message.raw).arrayBuffer();
 
       // Parse email with base64 encoding for attachments
@@ -247,7 +312,11 @@ export default {
         const senderDomain = email.from?.address?.split("@").pop()?.toLowerCase() ?? "";
         if (!isSenderVerified(email.headers, env.TRUSTED_AUTHSERV_ID, senderDomain)) {
           console.error("Rejecting email without a verified DMARC pass from the trusted MTA.");
-          message.setReject("Failed to process email.");
+          await rejectEmail("sender_not_verified", {
+            senderEmail: email.from?.address,
+            subject: email.subject ?? null,
+            messageId: email.messageId ?? null,
+          });
           return;
         }
       } else {
@@ -257,7 +326,10 @@ export default {
       // A ticket needs a sender; reject mail that has no usable From address.
       if (!email.from?.address) {
         console.error("Rejecting email without a From address.");
-        message.setReject("Failed to process email.");
+        await rejectEmail("no_from", {
+          subject: email.subject ?? null,
+          messageId: email.messageId ?? null,
+        });
         return;
       }
 
@@ -274,7 +346,11 @@ export default {
       if ((env.SAVE_ATTACHMENTS ?? "").trim().toLowerCase() === "true") {
         if (!env.ATTACHMENTS_BUCKET) {
           console.error("SAVE_ATTACHMENTS is true but no ATTACHMENTS_BUCKET R2 binding exists; rejecting email.");
-          message.setReject("Failed to process email.");
+          await rejectEmail("bucket_missing", {
+            senderEmail: email.from?.address,
+            subject: email.subject ?? null,
+            messageId: email.messageId ?? null,
+          });
           return;
         }
         const keys = attachmentKeys(await sha256Hex(raw), email.attachments);
@@ -323,7 +399,12 @@ export default {
         if (saved) {
           await deleteAttachments(saved.bucket, saved.keys);
         }
-        message.setReject("Failed to process email.");
+        await rejectEmail("api_rejected", {
+          senderEmail: email.from?.address,
+          subject: email.subject ?? null,
+          messageId,
+          apiStatus: apiResponse.status,
+        });
       } else {
         console.log("Email processed and forwarded to API.");
 
@@ -349,7 +430,7 @@ export default {
       if (saved) {
         await deleteAttachments(saved.bucket, saved.keys);
       }
-      message.setReject("Failed to process email.");
+      await rejectEmail("processing_error");
     }
   },
 } satisfies ExportedHandler<Env>;
