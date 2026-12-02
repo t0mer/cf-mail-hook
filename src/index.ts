@@ -1,5 +1,6 @@
 import PostalMime, { type Attachment } from "postal-mime";
 import { convert } from "html-to-text";
+import { handleDashboardRequest } from "./dashboard";
 
 // Largest raw message accepted. Attachments are base64-encoded into one JSON
 // body, so this bounds worker memory and the size of the API request.
@@ -432,5 +433,11 @@ export default {
       }
       await rejectEmail("processing_error");
     }
+  },
+
+  // Dashboard over the D1 log and R2 attachments. Disabled unless
+  // DASHBOARD_USER and DASHBOARD_PASSWORD are set.
+  async fetch(request, env) {
+    return handleDashboardRequest(request, env);
   },
 } satisfies ExportedHandler<Env>;

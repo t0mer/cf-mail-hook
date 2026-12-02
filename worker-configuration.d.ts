@@ -9,4 +9,6 @@ interface Env {
   SAVE_ATTACHMENTS?: string;
   ATTACHMENTS_BUCKET?: R2Bucket;
   LOG_DB?: D1Database;
+  DASHBOARD_USER?: string;
+  DASHBOARD_PASSWORD?: string;
 }
