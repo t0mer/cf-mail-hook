@@ -728,15 +728,85 @@ VGhpcyBpcyBhbiBhdHRhY2htZW50Lg==
       expect(attachmentStmt!.args[5]).toBe(storedKey);
     });
 
-    it('should not log an email that was not forwarded', async () => {
+    // Argument order of the rejected_emails INSERT: id, date, time, sender,
+    // subject, message ID, reason, API status.
+    const rejectedRow = (db: ReturnType<typeof mockDb>) => {
+      const [stmt] = db.batch.mock.calls[0]![0] as { sql: string; args: unknown[] }[];
+      expect(stmt!.sql).toContain('INSERT INTO rejected_emails');
+      const [, , , sender, subject, messageId, reason, apiStatus] = stmt!.args;
+      return { sender, subject, messageId, reason, apiStatus };
+    };
+
+    it('should log an email the API rejected, with the API status and no body', async () => {
       const db = mockDb();
       const message = messageMock(logEmailContent);
       fetchMock.mockResolvedValueOnce({ ok: false, status: 400, statusText: 'Bad Request', headers: new Headers(), clone: () => ({} as Response), text: () => Promise.resolve('') } as Response);
 
       await worker.email(message, { ...env, LOG_DB: db as unknown as D1Database }, ctx);
 
-      expect(db.batch).not.toHaveBeenCalled();
       expect(message.setReject).toHaveBeenCalledWith('Failed to process email.');
+      expect(rejectedRow(db)).toEqual({
+        sender: 'john@example.com',
+        subject: 'Logged mail',
+        messageId: '<log1@example.com>',
+        reason: 'api_rejected',
+        apiStatus: 400,
+      });
+      expect(JSON.stringify(db.batch.mock.calls[0])).not.toContain('Body.');
+    });
+
+    it('should log a message that is too large, using the envelope sender', async () => {
+      const db = mockDb();
+      const message = messageMock(logEmailContent, 11 * 1024 * 1024);
+
+      await worker.email(message, { ...env, LOG_DB: db as unknown as D1Database }, ctx);
+
+      expect(message.setReject).toHaveBeenCalledWith('Message is too large.');
+      expect(rejectedRow(db)).toEqual({ sender: 'john@example.com', subject: null, messageId: null, reason: 'too_large', apiStatus: null });
+    });
+
+    it('should log when TICKET_API_URL is missing', async () => {
+      const db = mockDb();
+      const message = messageMock(logEmailContent);
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      await worker.email(message, { ...env, TICKET_API_URL: '', LOG_DB: db as unknown as D1Database }, ctx);
+
+      expect(rejectedRow(db).reason).toBe('config_missing');
+      errorSpy.mockRestore();
+    });
+
+    it('should log mail that fails the sender DMARC check', async () => {
+      const db = mockDb();
+      const message = messageMock(logEmailContent);
+
+      await worker.email(message, { ...env, TRUSTED_AUTHSERV_ID: 'mx.example.net', LOG_DB: db as unknown as D1Database }, ctx);
+
+      expect(rejectedRow(db)).toEqual({ sender: 'john@example.com', subject: 'Logged mail', messageId: '<log1@example.com>', reason: 'sender_not_verified', apiStatus: null });
+    });
+
+    it('should log mail rejected because the R2 binding is missing', async () => {
+      const db = mockDb();
+      const message = messageMock(logEmailContent);
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      await worker.email(message, { ...env, SAVE_ATTACHMENTS: 'true', LOG_DB: db as unknown as D1Database }, ctx);
+
+      expect(rejectedRow(db).reason).toBe('bucket_missing');
+      errorSpy.mockRestore();
+    });
+
+    it('should still reject the mail when the D1 write for the rejection fails', async () => {
+      const db = mockDb();
+      db.batch.mockRejectedValueOnce(new Error('D1 unavailable'));
+      const message = messageMock(logEmailContent, 11 * 1024 * 1024);
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      await worker.email(message, { ...env, LOG_DB: db as unknown as D1Database }, ctx);
+
+      expect(message.setReject).toHaveBeenCalledWith('Message is too large.');
+      expect(errorSpy).toHaveBeenCalledWith('Failed to log rejected email to D1:', expect.any(Error));
+      errorSpy.mockRestore();
     });
 
     it('should not reject mail when the D1 write fails', async () => {
