@@ -27,3 +27,5 @@ scans/
 .vscode/
 *.swp
 .DS_Store
+dashboard/dist/
+dashboard/node_modules/
