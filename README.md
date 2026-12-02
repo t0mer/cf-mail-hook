@@ -106,3 +106,19 @@ Deploy the Cloudflare Worker using Wrangler:
 ```sh
 npm run deploy
 ```
+
+### GitHub Actions
+
+The workflow in `.github/workflows/deploy.yml` runs the typecheck and tests on every push and pull request. On a push to `main` it also deploys the worker. It can also be started by hand:
+
+- **Actions tab:** open **Test and deploy**, choose **Run workflow**, and select `main`.
+- **Command line:** `gh workflow run deploy.yml --ref main`
+
+A manual run from any other branch runs only the tests. The deploy job runs only for `main`, so a feature branch cannot deploy to production.
+
+The repository needs two secrets (Settings → Secrets and variables → Actions):
+
+| Secret | Description |
+|---|---|
+| `CLOUDFLARE_API_TOKEN` | API token with permission to edit Workers scripts for the account. |
+| `CLOUDFLARE_ACCOUNT_ID` | The account ID shown in the Cloudflare dashboard. |
